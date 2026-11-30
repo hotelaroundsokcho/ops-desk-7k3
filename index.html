@@ -499,7 +499,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.guest = []; state.guestLoaded = false; state.guestError = false; iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; }
+function stopData() { stopHandover(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -1054,8 +1054,36 @@ async function iqSetDone(id, done) {
    이 구독이 실패해도 예약·문의 기능에는 영향이 없어야 한다(오류는 이 탭 안에서만 표시). */
 function startGuestLogs() {
   unsubs.push(onSnapshot(query(collection(db, 'guestLogs'), orderBy('receivedAt', 'desc'), limit(150)),
-    s => { state.guest = s.docs.map(d => ({ id: d.id, ...d.data() })); state.guestLoaded = true; state.guestError = false; if (state.tab === 'guest') renderPane(); },
+    s => {
+      state.guest = s.docs.map(d => ({ id: d.id, ...d.data() })); state.guestLoaded = true; state.guestError = false;
+      if (!guestAlert.primed) { state.guest.forEach(x => guestAlert.seen.add(x.id)); guestAlert.primed = true; }   // 첫 로딩분은 이미 있던 접수 → 소리 없음
+      else {
+        const fresh = [];
+        s.docChanges().forEach(ch => {
+          if (ch.type !== 'added' || guestAlert.seen.has(ch.doc.id)) return;
+          guestAlert.seen.add(ch.doc.id);
+          const x = { id: ch.doc.id, ...ch.doc.data() }, t = ms(x.receivedAt);
+          if (t && Date.now() - t < GUEST_ALERT_MAX_AGE_MIN * 60000) fresh.push(x);   // 오래된 기록이 목록에 다시 들어오는 경우(삭제·정리)는 울리지 않음
+        });
+        if (fresh.length) guestFire(fresh);
+      }
+      if (state.tab === 'guest') renderPane();
+    },
     e => { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestLogs]', e); state.guestError = true; state.guestLoaded = true; if (state.tab === 'guest') renderPane(); }));
+}
+const guestAlert = { primed: false, seen: new Set() };
+const GUEST_ALERT_MAX_AGE_MIN = 30;
+function guestFire(fresh) {
+  try {
+    chime('new'); sweep();
+    const ci = fresh.filter(x => x.kind === 'checkin').length, co = fresh.length - ci;
+    const parts = [ci && `체크인 ${ci}`, co && `체크아웃 ${co}`].filter(Boolean).join(' · ');
+    toast(fresh.length === 1 ? `${fresh[0].kind === 'checkin' ? '체크인' : '체크아웃'} 접수 · ${fresh[0].guestName || '이름 없음'}` : `새 접수 ${parts}`, 6000);
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('호텔어라운드 체크인·체크아웃 접수', { body: `새 접수 ${parts}`, tag: 'guest', renotify: true }); } catch { }   // 잠금화면 노출 대비: 고객 정보 제외
+    }
+  } catch (e) { console.error('[guestAlert]', e); }   // 알림이 실패해도 목록 표시는 계속
 }
 function guestCard(x) {
   const ci = x.kind === 'checkin', t = ms(x.receivedAt);
