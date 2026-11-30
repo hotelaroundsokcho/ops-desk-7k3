@@ -426,6 +426,8 @@ const I = {
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16 16 8M9 8h7v7"/></svg>'
 };
 
+I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/></svg>';
+
 /* ───────── 상태 ───────── */
 const now = new Date();
 const state = {
@@ -438,6 +440,7 @@ const state = {
 const alerts = { primed: false, seen: new Map(), ctx: null, lastUrgent: 0, wake: null };
 let app, auth, db, unsubs = [];
 let loTimer = 0;
+let ho = null, hoGen = 0, hoFailed = false, hoSig = '';   // 업무인수인계 모듈 상태
 I.out = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H9"/><path d="M14 8l4 4-4 4M18 12H9.5"/></svg>';
 I.ext = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>';
 
@@ -496,7 +499,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; }
+function stopData() { stopHandover(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -507,6 +510,35 @@ function startData() {
   unsubs.push(onSnapshot(doc(db, 'config', 'heartbeat'), s => { state.heartbeat = s.exists() ? s.data() : null; state.hbLoaded = true; renderChrome(); }, onErr));
   startInquiries();
   if (state.staff.role === 'admin') unsubs.push(onSnapshot(collection(db, 'staff'), s => { state.staffList = s.docs.map(d => ({ id: d.id, ...d.data() })); if (state.tab === 'acc') renderPane(); }, onErr));
+  startHandover();
+}
+
+/* ───────── 업무인수인계(별도 파일 handover.js) — 불러오기·실행에 실패해도 예약·문의 기능에는 영향이 없어야 한다 ───────── */
+const HO_VER = '20261130';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const hoSafe = (fn, fallback) => { try { return ho ? fn(ho) : fallback; } catch (e) { console.error('[handover]', e); return fallback; } };
+function startHandover() {
+  const gen = ++hoGen; hoFailed = false;
+  Promise.all([import(`./handover.js?v=${HO_VER}`), import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js')])
+    .then(([mod, fs]) => {
+      if (gen !== hoGen || !state.staff) return;   // 그 사이 로그아웃·재구독이 있었으면 버린다
+      ho = mod.start({ db, fs, me: () => state.staff, toast, refresh: hoRefresh });
+      renderChrome(); if (state.tab === 'ho') renderPane();
+    })
+    .catch(e => { console.error('[handover] load', e); if (gen !== hoGen) return; hoFailed = true; if (state.tab === 'ho') renderPane(); });
+}
+function stopHandover() {
+  hoGen++; const h = ho; ho = null; hoFailed = false; hoSig = '';
+  if (h) { try { h.stop(); } catch (e) { console.error('[handover] stop', e); } }
+}
+function hoRefresh() {
+  const sig = hoSafe(h => h.badge() + '|' + h.banners().join(''), '');
+  if (sig !== hoSig) { hoSig = sig; renderChrome(); }   // 배지·경고가 바뀐 때만 상단을 다시 그림(경고 반복 낭독 방지)
+  if (state.tab === 'ho') renderPane();
+}
+function renderHandover() {
+  const p = $('#pane'); if (!p) return;
+  if (ho) { try { ho.render(p); return; } catch (e) { console.error('[handover] render', e); } }
+  p.innerHTML = ho || hoFailed ? '<div class="empty"><b>인계 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>인계를 불러오는 중입니다</b></div>';
 }
 
 /* ───────── 알림 엔진 ───────── */
@@ -689,14 +721,16 @@ function renderChrome() {
   const stale = state.pending.filter(d => Date.now() - ms(d.lastEventAt) > REPEAT_AFTER_MIN * 60000);
   if (stale.length) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow"><b>${REPEAT_AFTER_MIN}분 넘게 PMS 미반영 ${stale.length}건</b> — 가장 오래된 건이 ${ago(Math.min(...stale.map(d => ms(d.lastEventAt))))} 도착했습니다.</div></div>`);
   b.push(...iqBanners());
+  b.push(...hoSafe(h => h.banners(), []));
   $('#banners').innerHTML = b.join('');
 
   const heroNow = heroHtml(hb);
   if (heroNow !== heroCache) { heroCache = heroNow; $('#hero').innerHTML = heroNow; }   // 내용이 같으면 다시 그리지 않음(스크린리더 반복 낭독 방지)
 
   const admin = state.staff.role === 'admin';
-  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}</button>`).join('');
+  const hoN = hoSafe(h => h.badge(), 0);
+  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['ho', '인계', I.swap], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending].map(r => r.channel).filter(Boolean))].sort(); }
@@ -715,6 +749,7 @@ function renderPane() {
   else if (state.tab === 'inq') renderInq();
   else if (state.tab === 'unp') renderUnparsed();
   else if (state.tab === 'acc') renderAccounts();
+  else if (state.tab === 'ho') renderHandover();
 }
 
 function rowHtml(r) {
