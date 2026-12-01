@@ -432,7 +432,7 @@ I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-widt
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   filter: { scope: 'pending', channel: '', q: '' }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -1067,7 +1067,7 @@ function startGuestLogs() {
         });
         if (fresh.length) guestFire(fresh);
       }
-      if (state.tab === 'guest') renderPane();
+      if (state.tab === 'guest' && !state.guestDay) renderPane();   // 날짜 보기 중에는 실시간 갱신으로 화면을 다시 그리지 않음(날짜 선택창 닫힘 방지)
     },
     e => { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestLogs]', e); state.guestError = true; state.guestLoaded = true; if (state.tab === 'guest') renderPane(); }));
 }
@@ -1098,15 +1098,69 @@ function guestCard(x) {
   return `<article class="card" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}<b style="font-size:16px">${esc(x.guestName)}</b><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}</article>`;
 }
+/* 날짜 선택 (2026-12-01 추가): 접수일(receivedAt, KST) 기준으로 그날 접수를 한 번 불러온다.
+   - 날짜를 고르지 않으면 기존처럼 최근 150건 실시간 목록.
+   - 단일 필드 범위 조회라 Firestore 복합 색인이 필요 없다. 체크인·체크아웃 구분은 화면에서 거른다.
+   - 기록 보관은 90일(purgeConsoleLogs)이라 그보다 이전 날짜는 고를 수 없다. */
+const GUEST_DAY_MAX = 300, GUEST_KEEP_DAYS = 90;
+const kstYmd = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
+const ymdAdd = (s, n) => kstYmd(new Date(s + 'T12:00:00+09:00').getTime() + n * 86400000);
+async function loadGuestDay(day) {
+  const seq = ++state.guestDaySeq;
+  state.guestDay = day; state.guestDayRows = null; state.guestDayError = false; renderGuest();
+  try {
+    const from = new Date(day + 'T00:00:00+09:00'), to = new Date(ymdAdd(day, 1) + 'T00:00:00+09:00');
+    const s = await getDocs(query(collection(db, 'guestLogs'), where('receivedAt', '>=', from), where('receivedAt', '<', to), orderBy('receivedAt', 'desc'), limit(GUEST_DAY_MAX)));
+    if (seq !== state.guestDaySeq) return;   // 그 사이 다른 날짜를 골랐으면 버린다
+    state.guestDayRows = s.docs.map(d => ({ id: d.id, ...d.data() }));
+  } catch (e) {
+    if (seq !== state.guestDaySeq) return;
+    console.error('[guestDay]', e); state.guestDayError = true;
+  }
+  if (state.tab === 'guest') renderGuest();
+}
 function renderGuest() {
-  const p = $('#pane'), f = state.guestFilter;
-  if (!state.guestLoaded) { p.innerHTML = '<div class="empty"><b>불러오는 중입니다</b>체크인·체크아웃 접수를 가져오고 있습니다.</div>'; return; }
-  if (state.guestError) { p.innerHTML = '<div class="empty"><b>체크인 접수를 불러오지 못했습니다</b>페이지를 새로고침해 주세요. 계속되면 점장에게 알려 주세요.</div>'; return; }
-  const L = state.guest.filter(x => f === 'all' || x.kind === f);
-  p.innerHTML = `<div class="tools"><div class="seg" role="group" aria-label="보기">
-      <button data-g="all" aria-pressed="${f === 'all'}">전체</button><button data-g="checkin" aria-pressed="${f === 'checkin'}">체크인</button><button data-g="checkout" aria-pressed="${f === 'checkout'}">체크아웃</button></div></div>
-    ${L.length ? `<div class="list">${L.map(guestCard).join('')}</div>` : '<div class="empty"><b>아직 접수가 없습니다</b>게스트가 체크인·체크아웃 폼을 제출하면 바로 여기에 나타납니다.</div>'}`;
+  const p = $('#pane'), f = state.guestFilter, day = state.guestDay, today = kstYmd(), minDay = ymdAdd(today, -GUEST_KEEP_DAYS);
+  const seg = `<div class="seg" role="group" aria-label="보기">
+      <button data-g="all" aria-pressed="${f === 'all'}">전체</button><button data-g="checkin" aria-pressed="${f === 'checkin'}">체크인</button><button data-g="checkout" aria-pressed="${f === 'checkout'}">체크아웃</button></div>`;
+  const picker = `<label style="display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink2)">접수일
+      <input class="field" type="date" id="gday" value="${esc(day)}" min="${minDay}" max="${today}" aria-label="접수일 선택" style="min-height:40px"></label>
+    ${day ? `<button class="mini-btn" data-gday="reload">다시 불러오기</button><button class="mini-btn" data-gday="live">최근 접수 보기</button>` : `<button class="mini-btn" data-gday="today">오늘 전체</button>`}`;
+  const tools = `<div class="tools">${seg}${picker}</div>`;
+  let src, note = '', empty;
+  if (day) {
+    if (state.guestDayError) { p.innerHTML = tools + '<div class="empty"><b>이 날짜의 접수를 불러오지 못했습니다</b>"다시 불러오기"를 눌러 주세요. 계속되면 점장에게 알려 주세요.</div>'; return bindGuest(); }
+    if (!state.guestDayRows) { p.innerHTML = tools + `<div class="empty"><b>불러오는 중입니다</b>${esc(fmtD(day))} 접수를 가져오고 있습니다.</div>`; return bindGuest(); }
+    src = state.guestDayRows;
+    note = `<p style="margin:0 0 10px;font-size:13px;color:var(--ink2)">${esc(fmtD(day))} 접수 ${src.length}건${src.length >= GUEST_DAY_MAX ? ` (최대 ${GUEST_DAY_MAX}건까지만 표시)` : ''} · 이 목록은 자동으로 갱신되지 않습니다.</p>`;
+    empty = `<div class="empty"><b>${esc(fmtD(day))}에는 접수가 없습니다</b>다른 날짜를 고르거나 "최근 접수 보기"로 돌아가세요.</div>`;
+  } else {
+    if (!state.guestLoaded) { p.innerHTML = tools + '<div class="empty"><b>불러오는 중입니다</b>체크인·체크아웃 접수를 가져오고 있습니다.</div>'; return bindGuest(); }
+    if (state.guestError) { p.innerHTML = tools + '<div class="empty"><b>체크인 접수를 불러오지 못했습니다</b>페이지를 새로고침해 주세요. 계속되면 점장에게 알려 주세요.</div>'; return bindGuest(); }
+    src = state.guest;
+    note = `<p style="margin:0 0 10px;font-size:13px;color:var(--ink2)">최근 접수 ${src.length}건 (실시간). 이전 접수는 날짜를 골라 보세요.</p>`;
+    empty = '<div class="empty"><b>아직 접수가 없습니다</b>게스트가 체크인·체크아웃 폼을 제출하면 바로 여기에 나타납니다.</div>';
+  }
+  const L = src.filter(x => f === 'all' || x.kind === f);
+  p.innerHTML = `${tools}${note}${L.length ? `<div class="list">${L.map(guestCard).join('')}</div>` : empty}`;
+  bindGuest();
+}
+function bindGuest() {
+  const p = $('#pane');
   p.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { state.guestFilter = b.dataset.g; renderGuest(); }; });
+  const inp = $('#gday', p);
+  if (inp) inp.onchange = () => {
+    const v = inp.value, today = kstYmd(), minDay = ymdAdd(today, -GUEST_KEEP_DAYS);
+    if (!v) { state.guestDaySeq++; state.guestDay = ''; return renderGuest(); }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > today || v < minDay) { toast(`${GUEST_KEEP_DAYS}일 이내 날짜만 고를 수 있습니다.`); inp.value = state.guestDay; return; }
+    loadGuestDay(v);
+  };
+  p.querySelectorAll('[data-gday]').forEach(b => { b.onclick = () => {
+    const a = b.dataset.gday;
+    if (a === 'live') { state.guestDaySeq++; state.guestDay = ''; renderGuest(); }
+    else if (a === 'today') loadGuestDay(kstYmd());
+    else if (a === 'reload' && state.guestDay) loadGuestDay(state.guestDay);
+  }; });
 }
 function renderUnparsed() {
   const u = [...state.unparsed].sort((a, b) => ms(b.receivedAt) - ms(a.receivedAt));
