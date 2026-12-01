@@ -432,7 +432,7 @@ I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-widt
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   filter: { scope: 'pending', channel: '', q: '' }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -731,7 +731,7 @@ function renderChrome() {
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0);
   const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인', I.out], ['ho', '인계', I.swap], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestNew() ? `<span class="badge" aria-label="확인하지 않은 체크인·체크아웃 접수 ${guestNew()}건">${guestNew()}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending].map(r => r.channel).filter(Boolean))].sort(); }
@@ -1067,12 +1067,31 @@ function startGuestLogs() {
         });
         if (fresh.length) guestFire(fresh);
       }
+      if (state.tab === 'guest') markGuestSeen();
+      renderChrome();
       if (state.tab === 'guest' && !state.guestDay) renderPane();   // 날짜 보기 중에는 실시간 갱신으로 화면을 다시 그리지 않음(날짜 선택창 닫힘 방지)
     },
     e => { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestLogs]', e); state.guestError = true; state.guestLoaded = true; if (state.tab === 'guest') renderPane(); }));
 }
 const guestAlert = { primed: false, seen: new Set() };
 const GUEST_ALERT_MAX_AGE_MIN = 30;
+/* 체크인 탭 '새 접수' 배지 (2026-12-01): 이 기기에서 체크인 탭을 마지막으로 본 시각 이후의 접수 수.
+   - 체크인 탭을 열어 두고 화면이 보이는 동안에는 새 접수가 와도 곧바로 본 것으로 처리(배지 안 뜸).
+   - 기준 시각은 이 브라우저(localStorage)에만 저장 → 직원마다·기기마다 따로 센다. 저장이 막힌 환경에서는 새로고침 때 오늘 0시로 돌아간다. */
+const GSEEN_KEY = 'guestSeenAt';
+function gsGet() { try { const v = +localStorage.getItem(GSEEN_KEY); return v > 0 ? v : 0; } catch { return 0; } }
+function gsSet(t) { try { localStorage.setItem(GSEEN_KEY, String(t)); } catch { } }
+function guestNew() {
+  if (!state.guestSeenAt) state.guestSeenAt = gsGet() || new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()) + 'T00:00:00+09:00').getTime();
+  return state.guest.filter(x => ms(x.receivedAt) > state.guestSeenAt).length;
+}
+function markGuestSeen() {
+  guestNew();   // 기준 시각 초기화
+  if (document.hidden) return;   // 화면이 가려져 있으면 본 것으로 치지 않음
+  const newest = Math.max(0, ...state.guest.map(x => ms(x.receivedAt)));
+  if (newest > state.guestSeenAt) { state.guestSeenAt = newest; gsSet(newest); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.tab === 'guest' && state.staff) { markGuestSeen(); renderChrome(); } });
 function guestFire(fresh) {
   try {
     chime('new'); sweep();
@@ -1202,7 +1221,7 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
-  if (a === 'tab') { state.tab = d.tab; renderChrome(); renderPane(); }
+  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'guest') markGuestSeen(); renderChrome(); renderPane(); }
   else if (a === 'scope') { state.filter.scope = d.v; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }
