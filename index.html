@@ -104,6 +104,7 @@ body.ping .lens::after{animation:beam 2.1s cubic-bezier(.4,0,.2,1) 1}
 .hero p{margin:3px 0 0;color:var(--ink2);font-size:13.5px;line-height:1.45}
 .pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .pill{display:inline-flex;align-items:center;min-height:26px;padding:0 11px;border-radius:999px;background:var(--surface);box-shadow:var(--sh-s);color:var(--ink2);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
+button.pill{border:0;cursor:pointer}
 .pill.warn{background:var(--amber-t);color:var(--amber-ink);box-shadow:none} .pill.bad{background:var(--rust-t);color:var(--rust-ink);box-shadow:none}
 
 /* 상단 가장자리 빛(새 알림) */
@@ -546,7 +547,7 @@ function renderHandover() {
 }
 
 /* ───────── 전자세금계산서(별도 파일 taxinv.js, 2026-12-04) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const TX_VER = '20261204c';   // taxinv.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const TX_VER = '20261204d';   // taxinv.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const txSafe = (fn, fallback) => { try { return tx ? fn(tx) : fallback; } catch (e) { console.error('[taxinv]', e); return fallback; } };
 function startTaxInv() {
   const gen = ++txGen; txFailed = false;
@@ -563,7 +564,7 @@ function stopTaxInv() {
   if (t) { try { t.stop(); } catch (e) { console.error('[taxinv] stop', e); } }
 }
 function txRefresh() {
-  const sig = String(txSafe(t => t.badge(), 0));
+  const sig = String(txSafe(t => t.badge(), 0)) + (state.tab === 'tax' ? JSON.stringify(txSafe(t => t.hero(), null)) : '');
   if (sig !== txSig) { txSig = sig; renderChrome(); }
   if (state.tab === 'tax') renderPane();
 }
@@ -730,9 +731,50 @@ function heroModel(hb) {
   }
   return { tone: 'ok', n: '0', title: '모두 반영되었습니다', sub: `${esc(hb.text)}${hb.at ? ` · ${fmtT(hb.at)} 확인` : ''}`, pills };
 }
+/* 탭별 히어로 (2026-12-04 보스 요청): 문의·계산서 탭에서는 그 탭에 맞는 숫자를 크게 보여 준다.
+   단, 예약 미반영은 놓치면 안 되므로 다른 탭에서도 알약으로 항상 함께 보이게 한다. */
+function inqHeroModel() {
+  if (state.inqError) return { tone: 'bad', n: '!', lab: '확인 필요', title: '문의를 불러오지 못했습니다', sub: '새로고침해 주세요. 그동안 채널 메시지함을 직접 확인해 주세요.', pills: [] };
+  if (!state.inqLoaded) return { tone: 'wait', n: '–', lab: '미답변', title: '확인하는 중입니다', sub: '문의를 불러오고 있습니다.', pills: [] };
+  const open = iqOpen(), n = open.length, hb = state.inqHb, ok = hb && ms(hb.lastOkAt);
+  const stale = !!(ok && Date.now() - ok > IQ_STALE_MIN * 60000), off = state.inqHbLoaded && !hb;
+  const col = off ? '문의 수집이 아직 켜지지 않았습니다' : stale ? `문의 수집 ${IQ_STALE_MIN}분 넘게 멈춤` : ok ? `문의 수집 정상 · ${fmtT(ok)} 확인` : '문의 수집 상태 확인 중';
+  const pills = [];
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const todays = state.inq.filter(d => ms(d.lastMessageAt) >= d0.getTime());
+  pills.push(pill(`오늘 도착 ${todays.length}건 · 답변 ${todays.filter(d => d.status === 'answered').length}건`));
+  const urg = open.filter(d => d.urgent).length;
+  if (urg) pills.push(pill(`긴급 확인 ${urg}건`, 'bad'));
+  if (n) { const w = Math.max(...open.map(iqWaitMin)); pills.push(pill(`가장 오래 기다린 문의 ${w < 1 ? '방금 도착' : dur(w) + ' 대기'}`, w >= IQ_LATE_MIN ? 'bad' : w >= IQ_WARN_MIN ? 'warn' : '')); }
+  const last = state.inq.filter(d => d.status === 'answered' && d.answeredBy !== 'system' && ms(d.answeredAt)).sort((a, b) => ms(b.answeredAt) - ms(a.answeredAt))[0];
+  if (last) pills.push(pill(`마지막 답변 ${esc(last.answeredByName || '')} ${fmtT(ms(last.answeredAt))}`));
+  if (stale || off) return { tone: 'bad', n: String(n), lab: '미답변', title: n ? `미답변 ${n}건 · 수집 상태를 확인해 주세요` : '미답변 0건 — 수집 상태를 확인해 주세요', sub: `${esc(col)} · 각 OTA 메시지함을 직접 확인해 주세요.`, pills };
+  if (n) {
+    const w = Math.max(...open.map(iqWaitMin));
+    return { tone: urg || w >= IQ_LATE_MIN ? 'bad' : 'need', n: n >= 150 ? '150+' : String(n), lab: '미답변',
+      title: urg ? `긴급 확인 문의 ${urg}건이 있습니다` : w >= IQ_LATE_MIN ? `${dur(w)} 넘게 기다린 문의가 있습니다` : '답변을 기다리는 문의가 있습니다', sub: esc(col), pills };
+  }
+  return { tone: 'ok', n: '0', lab: '미답변', title: '모두 답변했습니다', sub: esc(col), pills };
+}
+function taxHeroModel() {
+  if (!tx) return txFailed
+    ? { tone: 'bad', n: '!', lab: '확인 필요', title: '계산서 화면을 불러오지 못했습니다', sub: '새로고침해 주세요.', pills: [] }
+    : { tone: 'wait', n: '–', lab: '처리 전', title: '확인하는 중입니다', sub: '계산서를 불러오고 있습니다.', pills: [] };
+  const m = txSafe(t => t.hero(), null);
+  if (!m) return { tone: 'bad', n: '!', lab: '확인 필요', title: '계산서 요약을 만들지 못했습니다', sub: '새로고침해 주세요.', pills: [] };
+  return { tone: m.tone, n: m.n, lab: m.lab, title: esc(m.title), sub: esc(m.sub), pills: (m.pills || []).map(p => pill(esc(p.t), p.c || '')) };
+}
+function heroFor(hb) {
+  if (state.tab !== 'inq' && state.tab !== 'tax') return heroModel(hb);
+  const m = state.tab === 'inq' ? inqHeroModel() : taxHeroModel();
+  const P = state.pending.length;   // 다른 탭에 있어도 예약 미반영은 놓치지 않게
+  if (P) m.pills = [`<button class="pill bad" data-act="tab" data-tab="rsv" aria-label="예약 탭으로 이동: PMS 미반영 예약 ${P}건">예약 미반영 ${P}건 · 보기</button>`, ...m.pills];
+  else if (state.dataError || !hb.ok) m.pills = [pill('예약 메일 수집 상태 확인 필요', 'bad'), ...m.pills];
+  return m;
+}
 function heroHtml(hb) {
-  const m = heroModel(hb), lab = m.n === '!' ? '확인 필요' : '미반영', nn = String(m.n);
-  return `<section class="hero ${m.tone}" aria-live="polite"><div class="lens"><div class="num-w"><span class="n${nn.length > 2 ? ' long' : ''}">${esc(m.n)}</span><small>${lab}</small></div></div><div class="tx"><b>${m.title}</b>${m.sub ? `<p>${m.sub}</p>` : ''}${m.pills.length ? `<div class="pills">${m.pills.join('')}</div>` : ''}</div></section>`;
+  const m = heroFor(hb), lab = m.lab || (m.n === '!' ? '확인 필요' : '미반영'), nn = String(m.n);
+  return `<section class="hero ${m.tone}" aria-live="polite"><div class="lens"><div class="num-w"><span class="n${nn.length > 2 ? ' long' : ''}">${esc(m.n)}</span><small>${esc(lab)}</small></div></div><div class="tx"><b>${m.title}</b>${m.sub ? `<p>${m.sub}</p>` : ''}${m.pills.length ? `<div class="pills">${m.pills.join('')}</div>` : ''}</div></section>`;
 }
 function renderChrome() {
   if (!$('#status')) return;
