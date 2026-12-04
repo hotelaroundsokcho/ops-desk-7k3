@@ -254,8 +254,39 @@ export function start(ctx) {
   }
   document.addEventListener('click', onClick);
 
+  /** 상단 원형 요약(히어로)용 데이터. 문자열은 index.html 이 이스케이프한다. 날짜 필터와 무관하게 전체 기준. */
+  function hero() {
+    if (S.error) return { tone: 'bad', n: '!', lab: '확인 필요', title: '계산서를 불러오지 못했습니다', sub: S.error === 'denied' ? '열람 권한이 아직 설정되지 않았습니다. 점장에게 알려 주세요.' : '새로고침해 주세요.', pills: [] };
+    if (!S.loaded) return { tone: 'wait', n: '–', lab: '처리 전', title: '확인하는 중입니다', sub: '계산서를 불러오고 있습니다.', pills: [] };
+    const open = openRows(), n = open.length, h = S.hb, now = Date.now();
+    // 수집 상태 한 줄
+    let col = { bad: false, text: '계산서 수집이 아직 시작되지 않았습니다' };
+    if (h) {
+      const ok = toMs(h.lastOkAt), h0 = kstHour(), active = h0 >= 8 && h0 < 21;
+      const k = new Date(now + 9 * 3600e3); k.setUTCHours(8, 0, 0, 0);
+      const since = Math.max(ok, k.getTime() - 9 * 3600e3);
+      if (h.lastError && toMs(h.lastRunAt) >= ok) col = { bad: true, text: `계산서 수집 실패 · ${stamp(toMs(h.lastRunAt))}` };
+      else if (active && ok && now - since > STALE_MIN * 60000) col = { bad: true, text: `계산서 수집 ${STALE_MIN}분 넘게 멈춤` };
+      else if (!active) col = { bad: false, text: `야간 휴지 중 · 오전 8시 재개${ok ? ` · 마지막 ${stamp(ok)}` : ''}` };
+      else col = { bad: false, text: `계산서 수집 정상${ok ? ` · ${fClock.format(new Date(ok))} 확인` : ''}` };
+    }
+    const pills = [];
+    const td = today(), todays = S.rows.filter(r => recvDay(r) === td);
+    pills.push({ t: `오늘 도착 ${todays.length}건 · 처리 ${todays.filter(r => r.done).length}건` });
+    if (n) {
+      const oldest = open.reduce((a, r) => { const t = toMs(r.receivedAt); return t && (!a || t < a) ? t : a; }, 0);
+      if (oldest) { const dd = Math.floor((now - oldest) / 86400000); pills.push({ t: `가장 오래된 처리 전 ${dd < 1 ? '오늘 수신' : dd + '일 전 수신'}`, c: dd >= 7 ? 'warn' : '' }); }
+    }
+    const last = S.rows.filter(r => r.done && toMs(r.doneAt)).sort((a, b) => toMs(b.doneAt) - toMs(a.doneAt))[0];
+    if (last) pills.push({ t: `마지막 처리 ${last.doneByName || ''} ${stamp(toMs(last.doneAt))}` });
+    if (col.bad) return { tone: 'bad', n: String(n), lab: '처리 전', title: n ? `처리 전 ${n}건 · 수집 상태를 확인해 주세요` : '처리 전 0건 — 수집 상태를 확인해 주세요', sub: `${col.text} · 새 계산서는 공용 메일에서 직접 확인해 주세요.`, pills };
+    if (n) return { tone: 'quiet', n: n >= 200 ? '200+' : String(n), lab: '처리 전', title: '확인할 계산서가 있습니다', sub: col.text, pills };
+    return { tone: 'ok', n: '0', lab: '처리 전', title: '모두 처리했습니다', sub: col.text, pills };
+  }
+
   return {
     render,
+    hero,
     /** 탭 배지: 처리 전 건수 */
     badge() { return S.error ? 0 : openRows().length; },
     stop() {
