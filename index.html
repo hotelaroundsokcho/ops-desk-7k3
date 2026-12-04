@@ -7,7 +7,7 @@
 <meta name="referrer" content="origin">
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src https://cdn.jsdelivr.net https://fonts.gstatic.com; connect-src https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>어라운드 예약 콘솔</title>
+<title>AROUND SOKCHO 통합운영콘솔</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=JetBrains+Mono:wght@500&display=swap">
 <style>
@@ -126,7 +126,7 @@ button.pill{border:0;cursor:pointer}
   .shell{display:grid;grid-template-columns:316px minmax(0,1fr);column-gap:8px;max-width:1300px}
   .rail{display:flex;flex-direction:column;gap:26px;position:sticky;top:0;height:100dvh;padding:34px 20px 28px 34px;overflow-y:auto;scrollbar-width:none}
   .head{display:contents}
-  .brand{order:0;margin:0} .brand span{display:inline} .brand b{font-size:16px}
+  .brand{order:0;margin:0;gap:7px} .brand span{display:inline;white-space:nowrap;font-size:12.5px} .brand b{font-size:16px;letter-spacing:.26em;margin-right:-.26em}   /* 통합운영콘솔 이름이 레일 폭(262px)에 한 줄로 들어가게 */
   #hero{order:1;padding:0}
   .tabs{order:2;position:static;transform:none;width:auto;display:grid;gap:2px;padding:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:0}
   .tabs button{flex-direction:row;justify-content:flex-start;gap:12px;min-height:46px;padding:0 14px;border-radius:14px;font-size:15px}
@@ -460,7 +460,7 @@ function mountLogin(msg = '') {
     <div class="scene" aria-hidden="true"><div class="sea"></div><div class="beam"></div><div class="lamp"></div>
       <div class="scene-tx"><i class="glyph"></i><b>AROUND</b></div><div class="scene-cap">호텔어라운드 속초 · 직원 전용</div></div>
     <div class="gate"><form class="panel" id="lf" autocomplete="on">
-    <h1>예약 인입 콘솔</h1><p>배정받은 아이디로 로그인해 주세요.</p>
+    <h1>AROUND SOKCHO 통합운영콘솔</h1><p>배정받은 아이디로 로그인해 주세요.</p>
     <label for="lid">아이디</label><input class="field" id="lid" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="lpw">비밀번호</label><input class="field" id="lpw" type="password" autocomplete="current-password" required>
     <div class="err" id="lerr" role="alert">${esc(msg)}</div>
@@ -641,7 +641,7 @@ setInterval(() => {
 }, 20000);
 let flash = false;
 setInterval(() => {
-  const n = state.pending.length, base = '어라운드 예약 콘솔';
+  const n = state.pending.length, base = 'AROUND SOKCHO 통합운영콘솔';
   if (n && document.hidden) { flash = !flash; document.title = flash ? `● 미반영 ${n}건` : base; } else if (document.title !== base) document.title = base;
 }, 1200);
 
@@ -651,7 +651,7 @@ function mountMain() {
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="rail">
-      <header class="head"><div class="brand"><i class="glyph" aria-hidden="true"></i><b>AROUND</b><span>예약 인입 콘솔</span></div>
+      <header class="head"><div class="brand"><i class="glyph" aria-hidden="true"></i><b>AROUND</b><span>SOKCHO 통합운영콘솔</span></div>
         <div class="bar" id="status"></div></header>
       <div id="hero"></div>
       <div class="tabs" role="tablist" id="tabs"></div>
