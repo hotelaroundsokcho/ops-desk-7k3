@@ -7,7 +7,7 @@
  * 이 파일이 실패해도 예약·문의·체크인 화면에는 영향이 없어야 한다(index.html 이 따로 불러옴). */
 
 const LIVE_MAX = 300;
-const STALE_MIN = 40;   // 운영시간 중 이 시간 넘게 수집 기록이 없으면 안내
+const STALE_MIN = 75;   // 30분 주기 기준, 운영시간 중 이 시간 넘게 수집 기록이 없으면 안내
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toMs = v => v && typeof v.toDate === 'function' ? v.toDate().getTime() : v instanceof Date ? v.getTime() : 0;
@@ -73,8 +73,11 @@ export function start(ctx) {
     const ok = toMs(h.lastOkAt), h0 = kstHour();
     const active = h0 >= 8 && h0 < 21;
     if (h.lastError && toMs(h.lastRunAt) >= ok) return `<p class="tx-note tx-warn">최근 계산서 수집에 실패했습니다(${esc(stamp(toMs(h.lastRunAt)))}). 잠시 뒤 자동으로 다시 시도합니다.</p>`;
-    if (active && ok && Date.now() - ok > STALE_MIN * 60000) return `<p class="tx-note tx-warn">계산서 수집이 ${STALE_MIN}분 넘게 멈춰 있습니다. 마지막 수집 ${esc(stamp(ok))}</p>`;
-    return `<p class="tx-note">마지막 수집 ${esc(stamp(ok))} · 오전 8시~오후 9시 사이 10분마다 새 계산서를 가져옵니다.</p>`;
+    // 밤사이(21~08시)는 수집하지 않으므로, 아침 8시 이후 경과 시간으로만 지연을 판단한다
+    const k = new Date(Date.now() + 9 * 3600e3); k.setUTCHours(8, 0, 0, 0);
+    const since = Math.max(ok, k.getTime() - 9 * 3600e3);
+    if (active && ok && Date.now() - since > STALE_MIN * 60000) return `<p class="tx-note tx-warn">계산서 수집이 ${STALE_MIN}분 넘게 멈춰 있습니다. 마지막 수집 ${esc(stamp(ok))}</p>`;
+    return `<p class="tx-note">마지막 수집 ${esc(stamp(ok))} · 오전 8시~오후 9시 사이 30분마다 새 계산서를 가져옵니다.</p>`;
   }
 
   function card(r) {
