@@ -6,7 +6,7 @@
  * 처리 완료 해제는 점장(admin)만 — 예약 탭 '확인 해제'와 같은 원칙.
  * 이 파일이 실패해도 예약·문의·체크인 화면에는 영향이 없어야 한다(index.html 이 따로 불러옴). */
 
-const LIVE_MAX = 300;
+const LIVE_MAX = 300;   // 실시간 목록 상한. 날짜 필터는 이 목록 안에서 거른다(월 15건 안팎이라 1년 반치 이상).
 const STALE_MIN = 75;   // 30분 주기 기준, 운영시간 중 이 시간 넘게 수집 기록이 없으면 안내
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,6 +43,11 @@ const CSS = `
 .tx-done small{display:block;font-weight:500;font-size:11.5px;opacity:.85}
 .tx-done[aria-disabled=true]{cursor:default}
 .tx-done:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+.tx-date{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;font-size:13.5px;color:var(--ink2)}
+.tx-date select,.tx-date input{min-height:40px}
+.tx-pick{display:inline-flex;gap:6px;align-items:center}
+.tx-date .seg button{min-height:40px}
+.tx-sum{font-size:13px;color:var(--ink2);margin:0 0 12px}
 .tx-warn{color:var(--rust-ink);font-size:13px}
 @media (max-width:560px){.tx-card{grid-template-columns:1fr}.tx-amt{text-align:left}.tx-done{margin-left:0;width:100%}}
 @media (prefers-reduced-motion:reduce){.tx-done,.tx-done .box{transition:none}}
@@ -52,7 +57,10 @@ const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 export function start(ctx) {
   const { db, fs, toast } = ctx;
   const me = () => ctx.me();
-  const S = { rows: [], loaded: false, error: '', hb: null, view: 'open', q: '', busy: new Set() };
+  const S = { rows: [], loaded: false, error: '', hb: null, view: 'open', q: '', busy: new Set(),
+    // 날짜 필터 (2026-12-04 보스 요청): range=all|month|day, basis=issue(작성일)|recv(수신일)
+    range: 'all', basis: 'issue', ym: '', ymd: '' };
+  let dirty = false;
   let target = null, dead = false;
   const unsubs = [];
   const style = document.createElement('style'); style.id = 'tx-style'; style.textContent = CSS; document.head.appendChild(style);
@@ -66,6 +74,48 @@ export function start(ctx) {
   } catch (e) { console.error('[taxinv] subscribe', e); S.loaded = true; S.error = 'error'; }
 
   const openRows = () => S.rows.filter(r => !r.done);
+  const today = () => fDay.format(new Date());
+  const recvDay = r => { const t = toMs(r.receivedAt); return t ? fDay.format(new Date(t)) : ''; };
+  // 작성일 기준인데 작성일을 못 읽은 건은 수신일로 대신 거른다(목록에서 빠지지 않게)
+  const dayOf = r => (S.basis === 'issue' && /^\d{4}-\d{2}-\d{2}$/.test(r.issueDate || '')) ? r.issueDate : recvDay(r);
+  const inRange = r => {
+    if (S.range === 'all') return true;
+    const d = dayOf(r); if (!d) return false;
+    return S.range === 'month' ? d.slice(0, 7) === S.ym : d === S.ymd;
+  };
+  const ymAdd = (ym, n) => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + n; const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12 + 1; return `${yy}-${String(mm).padStart(2, '0')}`; };
+  const ymdAdd = (d, n) => fDay.format(new Date(new Date(d + 'T12:00:00+09:00').getTime() + n * 86400000));
+  const pickerFocused = () => { const a = document.activeElement; return !!(a && target && target.contains(a) && a.matches('.tx-date select, .tx-date input')); };
+  function yearsList() {   // 데이터에 있는 해부터 올해까지
+    const y0 = +today().slice(0, 4); let lo = Math.min(y0, +(S.ym || today()).slice(0, 4));
+    S.rows.forEach(r => { const d = dayOf(r); if (d) lo = Math.min(lo, +d.slice(0, 4)); });
+    const out = []; for (let y = y0; y >= lo; y--) out.push(y); return out;
+  }
+  function dateBar() {
+    const rg = S.range, b = S.basis;
+    const segR = `<div class="seg" role="group" aria-label="기간"><button data-tx="range" data-v="all" aria-pressed="${rg === 'all'}">전체 기간</button><button data-tx="range" data-v="month" aria-pressed="${rg === 'month'}">월별</button><button data-tx="range" data-v="day" aria-pressed="${rg === 'day'}">일별</button></div>`;
+    let pick = '';
+    if (rg === 'month') {
+      const y = S.ym.slice(0, 4), m = +S.ym.slice(5, 7);
+      pick = `<button class="tx-btn" data-tx="step" data-v="-1" aria-label="이전 달">‹</button>
+        <select class="field" id="txy" aria-label="연도">${yearsList().map(v => `<option value="${v}" ${String(v) === y ? 'selected' : ''}>${v}년</option>`).join('')}</select>
+        <select class="field" id="txm" aria-label="월">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === m ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select>
+        <button class="tx-btn" data-tx="step" data-v="1" aria-label="다음 달" ${S.ym >= today().slice(0, 7) ? 'disabled' : ''}>›</button>`;
+    } else if (rg === 'day') {
+      pick = `<button class="tx-btn" data-tx="step" data-v="-1" aria-label="전날">‹</button>
+        <input class="field" type="date" id="txd" value="${esc(S.ymd)}" max="${today()}" aria-label="날짜 선택">
+        <button class="tx-btn" data-tx="step" data-v="1" aria-label="다음 날" ${S.ymd >= today() ? 'disabled' : ''}>›</button>`;
+    }
+    const segB = rg === 'all' ? '' : `<div class="seg" role="group" aria-label="기준 날짜"><button data-tx="basis" data-v="issue" aria-pressed="${b === 'issue'}">작성일 기준</button><button data-tx="basis" data-v="recv" aria-pressed="${b === 'recv'}">수신일 기준</button></div>`;
+    const back = rg === 'all' ? '' : `<button class="tx-btn" data-tx="range" data-v="all">전체 기간으로 돌아가기</button>`;
+    return `<div class="tx-date">${segR}${pick ? `<span class="tx-pick">${pick}</span>` : ''}${segB}${back}</div>`;
+  }
+  function rangeLabel() {
+    const k = S.basis === 'issue' ? '작성' : '수신';
+    if (S.range === 'month') return `${+S.ym.slice(0, 4)}년 ${+S.ym.slice(5, 7)}월 ${k}`;
+    if (S.range === 'day') return `${+S.ymd.slice(0, 4)}년 ${md(S.ymd).replace('.', '월 ')}일 ${k}`;
+    return '';
+  }
 
   function hbNote() {
     const h = S.hb;
@@ -112,12 +162,14 @@ export function start(ctx) {
       <div class="tx-act">${acts.join('')}${doneBtn}</div></article>`;
   }
 
-  function render(el) {
+  function render(el, force) {
     target = el;
+    if (!force && pickerFocused()) { dirty = true; return; }   // 날짜를 고르는 중에는 다시 그리지 않는다(선택창 닫힘 방지)
+    dirty = false;
     if (!S.loaded) { el.innerHTML = '<div class="empty"><b>계산서를 불러오는 중입니다</b></div>'; return; }
     if (S.error) { el.innerHTML = `<div class="empty"><b>계산서를 불러오지 못했습니다</b>${S.error === 'denied' ? '열람 권한이 아직 설정되지 않았습니다. 점장에게 알려 주세요.' : '새로고침해 주세요. 다른 화면은 그대로 쓸 수 있습니다.'}</div>`; return; }
     const q = S.q.trim().toLowerCase();
-    let rows = S.view === 'open' ? openRows() : S.rows;
+    let rows = (S.view === 'open' ? openRows() : S.rows).filter(inRange);
     if (q) rows = rows.filter(r => [r.supplier, r.approvalNo, r.platform].some(v => String(v || '').toLowerCase().includes(q)));
     const nOpen = openRows().length;
     const focusQ = document.activeElement && document.activeElement.id === 'txq';
@@ -125,10 +177,24 @@ export function start(ctx) {
         <div class="seg" role="group" aria-label="보기"><button data-tx="view" data-v="open" aria-pressed="${S.view === 'open'}">처리 전${nOpen ? ` ${nOpen}` : ''}</button><button data-tx="view" data-v="all" aria-pressed="${S.view === 'all'}">전체</button></div>
         <div class="search grow"><input class="field" id="txq" type="search" placeholder="공급자 · 승인번호" value="${esc(S.q)}" aria-label="계산서 검색" style="padding-left:15px"></div></div>
       ${hbNote()}
-      <div id="txList">${rows.length ? rows.map(card).join('') : `<div class="empty"><b>${S.view === 'open' ? '처리할 계산서가 없습니다' : '받은 계산서가 없습니다'}</b>${S.view === 'open' ? '새 매입 계산서가 오면 여기에 나타납니다.' : ''}</div>`}</div>`;
+      ${dateBar()}
+      ${S.range === 'all' ? '' : (() => { const inR = S.rows.filter(inRange), o = inR.filter(r => !r.done).length;
+        return `<p class="tx-sum">${esc(rangeLabel())} ${inR.length}건 · 그중 처리 전 ${o}건${S.basis === 'issue' && inR.some(r => !/^\d{4}-\d{2}-\d{2}$/.test(r.issueDate || '')) ? ' · 작성일을 읽지 못한 건은 수신일로 넣었습니다' : ''}</p>`; })()}
+      <div id="txList">${rows.length ? rows.map(card).join('') : S.range !== 'all'
+        ? `<div class="empty"><b>${esc(rangeLabel())} 계산서가 ${S.view === 'open' ? '처리 전으로 남은 것이 없습니다' : '없습니다'}</b>다른 날짜를 고르거나 "전체 기간으로 돌아가기"를 누르세요.</div>`
+        : `<div class="empty"><b>${S.view === 'open' ? '처리할 계산서가 없습니다' : '받은 계산서가 없습니다'}</b>${S.view === 'open' ? '새 매입 계산서가 오면 여기에 나타납니다.' : ''}</div>`}</div>`;
     const inp = el.querySelector('#txq');
     inp.oninput = e => { S.q = e.target.value; render(el); };
     if (focusQ) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    const ys = el.querySelector('#txy'), ms = el.querySelector('#txm'), ds = el.querySelector('#txd');
+    // 사용자가 직접 고른 경우에는 바로 다시 그리고, 고르던 칸에 초점을 되돌린다(키보드 사용 유지)
+    const reFocus = id => { const n = el.querySelector('#' + id); if (n) n.focus(); };
+    const setYm = e => { S.ym = `${ys.value}-${String(ms.value).padStart(2, '0')}`; const id = e.target.id; render(el, true); reFocus(id); };
+    if (ys) { ys.onchange = setYm; ms.onchange = setYm; ys.onblur = ms.onblur = () => setTimeout(() => { if (dirty) render(el); }, 0); }
+    if (ds) {
+      ds.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(ds.value) && ds.value <= today()) { S.ymd = ds.value; render(el, true); reFocus('txd'); } };
+      ds.onblur = () => setTimeout(() => { if (dirty) render(el); }, 0);
+    }
   }
 
   async function toggleDone(id) {
@@ -169,6 +235,19 @@ export function start(ctx) {
     const b = e.target.closest?.('[data-tx]'); if (!b || !target || !target.contains(b)) return;
     const k = b.dataset.tx;
     if (k === 'view') { S.view = b.dataset.v; render(target); }
+    else if (k === 'range') {
+      S.range = b.dataset.v;
+      if (S.range === 'month' && !S.ym) S.ym = today().slice(0, 7);
+      if (S.range === 'day' && !S.ymd) S.ymd = today();
+      render(target);
+    }
+    else if (k === 'basis') { S.basis = b.dataset.v; render(target); }
+    else if (k === 'step') {
+      const n = +b.dataset.v;
+      if (S.range === 'month') { const v = ymAdd(S.ym, n); if (v <= today().slice(0, 7)) S.ym = v; }
+      else if (S.range === 'day') { const v = ymdAdd(S.ymd, n); if (v <= today()) S.ymd = v; }
+      render(target);
+    }
     else if (k === 'done') toggleDone(b.dataset.id);
     else if (k === 'file') download(b.dataset.id, b);
     else if (k === 'copy') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('비밀번호를 복사했습니다.'), () => toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.')); }
