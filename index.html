@@ -547,7 +547,7 @@ function renderHandover() {
 }
 
 /* ───────── 전자세금계산서(별도 파일 taxinv.js, 2026-12-04) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const TX_VER = '20261204d';   // taxinv.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const TX_VER = '20261204e';   // taxinv.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const txSafe = (fn, fallback) => { try { return tx ? fn(tx) : fallback; } catch (e) { console.error('[taxinv]', e); return fallback; } };
 function startTaxInv() {
   const gen = ++txGen; txFailed = false;
