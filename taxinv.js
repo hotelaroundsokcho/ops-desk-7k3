@@ -18,6 +18,14 @@ const md = ymd => /^\d{4}-\d{2}-\d{2}$/.test(ymd || '') ? `${+ymd.slice(5, 7)}.$
 const stamp = t => t ? `${md(fDay.format(new Date(t)))} ${fClock.format(new Date(t))}` : '';
 const won = n => typeof n === 'number' && isFinite(n) ? n.toLocaleString('ko-KR') + '원' : '';
 const safeUrl = u => /^https:\/\//i.test(String(u || '')) ? String(u) : '';
+// 원본 링크 2차 검증(2026-12-04): 업체별 '계산서 확인' 주소 모양이 아니면 버튼을 숨긴다.
+// 스마트빌 메일의 광고 배너가 같은 smartbill.co.kr 주소라 광고가 '원본'으로 열린 사고 재발 방지. 수집기(TaxInvoice.gs)와 같은 규칙.
+const VIEW_RULES = {
+  '팝빌': /^https:\/\/(www\.)?popbill\.com\/App\/Taxinvoice\//i,
+  '스마트빌': /^https:\/\/www2?\.smartbill\.co\.kr\/xDti\/n_mem\/loginCookieClear\.aspx\?login_ticket=/i,
+  '이카운트': /^https:\/\/l\.ecount\.com\/[A-Za-z0-9]{6,40}$/
+};
+const viewUrlFor = r => { const u = safeUrl(r.viewUrl), re = VIEW_RULES[r.platform]; return u && re && re.test(u) && !/banner|redirect|except|unsubscribe|click/i.test(u) ? u : ''; };
 
 const CSS = `
 .tx-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
@@ -147,12 +155,12 @@ export function start(ctx) {
       r.approvalNo && `<span><b>승인번호</b>${esc(r.approvalNo)}</span>`
     ].filter(Boolean).join('');
     const acts = [];
-    const url = safeUrl(r.viewUrl);
+    const url = viewUrlFor(r);
     if (url) acts.push(`<a class="tx-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원본 보기 (새 탭)</a>`);
     if (r.hasFile) acts.push(`<button class="tx-btn" data-tx="file" data-id="${esc(r.id)}">원본 내려받기</button><span class="tx-pw">열 때 비밀번호: 사업자등록번호 10자리</span>`);
     if (r.guestPw) acts.push(`<span class="tx-pw">비회원 비밀번호 ${esc(r.guestPw)}</span><button class="tx-btn" data-tx="copy" data-v="${esc(r.guestPw)}">복사</button>`);
     if (r.linkExpires) acts.push(`<span class="tx-pw">링크 유효: ${esc(r.linkExpires)}</span>`);
-    if (!url && !r.hasFile && r.platform !== '홈택스') acts.push('<span class="tx-pw">원본 링크가 없습니다. 홈택스에서 승인번호·공급자로 조회해 주세요.</span>');
+    if (!url && !r.hasFile && r.platform !== '홈택스') acts.push(`<span class="tx-pw">원본 링크를 확인하지 못했습니다. ${r.platform === '스마트빌' ? '스마트빌(smartbill.co.kr) 비회원 조회에서 위 비밀번호로 열거나, ' : ''}홈택스에서 승인번호·공급자로 조회해 주세요.</span>`);
     const canToggle = !busy && (!r.done || admin);
     const doneBtn = `<button class="tx-done" role="checkbox" aria-checked="${!!r.done}" ${canToggle ? '' : 'aria-disabled="true"'} data-tx="done" data-id="${esc(r.id)}">
       <span class="box" aria-hidden="true">${CHECK}</span><span>${r.done ? '처리 완료' : '처리 전'}${r.done ? `<small>${esc(r.doneByName || '')} · ${esc(stamp(toMs(r.doneAt)))}</small>` : '<small>확인했으면 눌러 주세요</small>'}</span></button>`;
