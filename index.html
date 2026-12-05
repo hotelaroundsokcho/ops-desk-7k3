@@ -389,7 +389,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="ha-bridge.js?v=20261205a"></script>
+<script src="ha-bridge.js?v=20261205b"></script>
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -454,7 +454,29 @@ if (FIREBASE_CONFIG.apiKey === 'REPLACE') {
   $('#app').innerHTML = `<div class="center"><div class="panel"><h1>설정이 필요합니다</h1><p>index.html 상단의 FIREBASE_CONFIG 를 Firebase 프로젝트 값으로 바꿔 주세요. (README 3번)</p></div></div>`;
 } else {
   app = initializeApp(FIREBASE_CONFIG); auth = getAuth(app); db = getFirestore(app);
-  onAuthStateChanged(auth, u => { state.user = u; u ? watchStaff(u) : (stopData(), state.staff = null, state.started = false, state.open = null, mountLogin()); });
+  /* 매일 저녁 8시 30분(한국시간) 자동 만료: 로그인 시각(auth_time)이 지난 20:30 보다 앞서면 PC를 켜는 순간 로그아웃한다.
+     서버 시각은 강제 갱신한 토큰의 iat 로 얻는다(ha-bridge.js). 서버에 닿지 못하면 기기 시계로만 판정한다. */
+  const CUT = window.HaBridge && window.HaBridge.cutoff;
+  let authTimeMs = 0, lastForce = 0, cutMsg = '';
+  const cutExpired = async (u, force) => {
+    if (!CUT || !u) return false;
+    try {
+      if (force || !authTimeMs) { const r = await u.getIdTokenResult(true); authTimeMs = Number(r.claims.auth_time) * 1000; lastForce = Date.now(); return CUT.claimsExpired(r.claims, Date.now()); }
+      return CUT.expired(authTimeMs, Date.now());
+    } catch {
+      /* 서버 갱신 실패(오프라인 등): 저장된 토큰의 로그인 시각으로 기기 시계 판정. 그것도 못 읽으면 막지 않는다(오류로 업무가 막히는 것을 피함). */
+      try { if (!authTimeMs) authTimeMs = Number((await u.getIdTokenResult()).claims.auth_time) * 1000; return CUT.expired(authTimeMs, Date.now()); } catch { return false; }
+    }
+  };
+  const cutTick = async () => { const u = auth.currentUser; if (u && await cutExpired(u, Date.now() - lastForce > 10 * 60 * 1000)) { cutMsg = CUT.MSG; state.started = false; signOut(auth); } };
+  setInterval(cutTick, 30000);
+  document.addEventListener('visibilitychange', cutTick); window.addEventListener('focus', cutTick); window.addEventListener('pageshow', cutTick);
+  onAuthStateChanged(auth, async u => {
+    authTimeMs = 0;
+    if (u && await cutExpired(u, true)) { cutMsg = CUT.MSG; state.started = false; signOut(auth); return; }
+    state.user = u;
+    u ? watchStaff(u) : (stopData(), state.staff = null, state.started = false, state.open = null, mountLogin(cutMsg), cutMsg = '');
+  });
 }
 
 /* ───────── 로그인 / 게이트 ───────── */

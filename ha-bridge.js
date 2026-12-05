@@ -29,6 +29,25 @@
     try { cfg.onPortalLogout(); } catch (e) { /* 로그아웃 처리 실패가 앱을 멈추지 않게 */ }
   });
 
+
+  /* ── 매일 저녁 8시 30분(한국시간) 자동 만료 ──
+     로그인한 시각 이후 처음 오는 20:30 이 지나면 그 로그인은 무효다. 20:30 이후의 새 로그인은 다음 20:30 까지 유효하다.
+     PC를 끄고 다음 날 켜도, 로그인 시각이 지난 20:30 보다 앞서면 켜는 순간 무효가 된다. 한국은 일광절약시간이 없어 +9시간 고정. */
+  var KST = 9 * 3600000, CUT = 20.5 * 3600000, DAY = 86400000;
+  function nextCutoff(loginMs) {
+    var k = loginMs + KST, day = Math.floor(k / DAY) * DAY, c = day + CUT;
+    if (k >= c) c += DAY;
+    return c - KST;
+  }
+  function expired(loginMs, nowMs) { return !(loginMs > 0) || nowMs >= nextCutoff(loginMs); }
+  /* Firebase ID 토큰 claims 로 판정한다. auth_time(로그인 시각)과 iat(방금 강제 갱신한 토큰의 발급 시각 = 서버 시각)는 서버가 정한 값이다.
+     기기 시계가 뒤로 돌려져 있어도 서버 시각이 더 늦으면 서버 시각을 쓴다(앞으로 돌려진 경우는 일찍 로그아웃될 뿐 안전한 쪽). */
+  function claimsExpired(claims, deviceNow) {
+    var login = claims && Number(claims.auth_time) * 1000, srv = claims && Number(claims.iat) * 1000 || 0;
+    return expired(login, Math.max(deviceNow, srv));
+  }
+  var CUT_MSG = '저녁 8시 30분이 지나 로그아웃했어요. 다시 들어와 주세요.';
+
   /* cfg: { isActive(): boolean, onPortalLogout(): void } */
-  window.HaBridge = { init: function (c) { cfg = c; } };
+  window.HaBridge = { init: function (c) { cfg = c; }, cutoff: { next: nextCutoff, expired: expired, claimsExpired: claimsExpired, MSG: CUT_MSG } };
 })();
