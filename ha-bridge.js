@@ -37,6 +37,25 @@
   }
   var CUT_MSG = '저녁 8시 30분이 지나 로그아웃했어요. 다시 들어와 주세요.';
 
+  /* ── 로그아웃·만료 시 직원 포털로 보내기 ──
+     비상 접속: 주소에 ?direct=1 을 붙여 연 탭은 그 탭이 닫힐 때까지 포털로 보내지 않고 각 앱의 자체 로그인 화면을 쓴다.
+     루프 방지: 15초 안에 이미 한 번 보냈다면 다시 보내지 않는다(포털→앱→포털 반복 차단). 메이드 화면은 이 함수를 부르지 않는다. */
+  var PORTAL_URL = 'https://hotelaroundsokcho.github.io/hotel-portal/';
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* 저장소 차단 시 이 페이지 안에서만 */ } }
+  var directNow = false;
+  try { directNow = new URLSearchParams(location.search).get('direct') === '1'; } catch (e) { directNow = false; }
+  if (directNow) ssSet('ha_direct', '1');
+  function isDirect() { return directNow || ssGet('ha_direct') === '1'; }
+  function toPortal(reason) {
+    if (isDirect()) return false;
+    var t = Date.now(), prev = Number(ssGet('ha_redir')) || 0;
+    if (t - prev < 15000) return false;
+    ssSet('ha_redir', String(t));
+    location.replace(PORTAL_URL + (reason === 'cut' ? '?m=cut' : ''));
+    return true;
+  }
+
   /* cfg: { isActive(): boolean, onPortalLogout(): void } */
-  window.HaBridge = { init: function (c) { cfg = c; }, cutoff: { next: nextCutoff, expired: expired, claimsExpired: claimsExpired, MSG: CUT_MSG } };
+  window.HaBridge = { init: function (c) { cfg = c; }, toPortal: toPortal, isDirect: isDirect, cutoff: { next: nextCutoff, expired: expired, claimsExpired: claimsExpired, MSG: CUT_MSG } };
 })();

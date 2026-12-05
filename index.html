@@ -389,7 +389,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="ha-bridge.js?v=20261205c"></script>
+<script src="ha-bridge.js?v=20261205d"></script>
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -473,7 +473,11 @@ if (FIREBASE_CONFIG.apiKey === 'REPLACE') {
     authTimeMs = 0;
     if (u && await cutExpired(u, true)) { cutMsg = CUT.MSG; state.started = false; signOut(auth); return; }
     state.user = u;
-    u ? watchStaff(u) : (stopData(), state.staff = null, state.started = false, state.open = null, mountLogin(cutMsg), cutMsg = '');
+    if (u) return watchStaff(u);
+    stopData(); state.staff = null; state.started = false; state.open = null;
+    /* 로그아웃·만료되면 콘솔 자체 로그인 대신 직원 포털로 보낸다. 주소에 ?direct=1 을 붙이면 이 화면의 로그인을 쓴다(비상 접속). */
+    if (window.HaBridge && window.HaBridge.toPortal(cutMsg ? 'cut' : '')) return;
+    mountLogin(cutMsg); cutMsg = '';
   });
 }
 
