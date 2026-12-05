@@ -389,7 +389,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="ha-bridge.js?v=20261205b"></script>
+<script src="ha-bridge.js?v=20261205c"></script>
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -440,8 +440,6 @@ const state = {
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
 };
-/* 직원 포털 연동: 조작을 포털에 알린다. 포털 로그아웃은 Firebase 세션이 탭 사이에 공유되므로 별도 처리가 필요 없다. */
-if (window.HaBridge) window.HaBridge.init({ isActive: () => !!state.user, onPortalLogout: () => {} });
 const alerts = { primed: false, seen: new Map(), ctx: null, lastUrgent: 0, wake: null };
 let app, auth, db, unsubs = [];
 let loTimer = 0;
