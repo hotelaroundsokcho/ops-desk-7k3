@@ -24,11 +24,11 @@ match /guestLogs/{id} {
 
   // 객실 입력·수정: 모든 직원. 체크인 접수만, 실제 47실만, 최대 10개.
   // roomsRev 는 1씩만 올라가고(동시 수정 시 늦은 쪽은 거부), 변경 이력(roomsLog)은 기존 기록을 지우거나 고칠 수 없고 맨 뒤에 1건만 붙는다(최대 30건, 넘으면 가장 오래된 1건이 빠짐).
+  // 2026-12-06 수정: 이력이 비어 있을 때 log1[0:0] 이 '범위 밖' 오류로 첫 입력이 거부되던 문제 → 빈 이력은 비교 생략
   function logOk(log0, log1) {
     return log1 is list && log1.size() >= 1 && log1.size() <= 30
-      && (log1.size() == log0.size() + 1
-            ? log1[0:log0.size()] == log0
-            : (log0.size() == 30 && log1.size() == 30 && log1[0:29] == log0[1:30]));
+      && ( (log1.size() == log0.size() + 1 && (log0.size() == 0 || log1[0:log0.size()] == log0))
+        || (log0.size() == 30 && log1.size() == 30 && log1[0:29] == log0[1:30]) );
   }
   function entryOk(e) {
     return e.keys().hasOnly(['uid', 'name', 'at', 'from', 'to'])
