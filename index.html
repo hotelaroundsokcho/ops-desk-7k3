@@ -211,6 +211,12 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true] b{color:var(--glass-ink)}
 .chk[aria-disabled=true]{cursor:default}
 .chk.busy{opacity:.55;pointer-events:none}
+/* 체크인·체크아웃 접수 담당자 확인 (2026-12-06) */
+.gcard .chk{margin-top:12px;min-height:48px;width:auto;min-width:240px;max-width:100%;padding-right:22px}
+.gcard.need .chk{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)}
+.gcard.need .chk .box{border-color:var(--amber)}
+.gcard.need .chk b{color:var(--amber-ink)} .gcard.need .chk small{color:var(--amber-ink);opacity:.8}
+.seg .cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--rust);color:var(--on-rust);font-size:11px;vertical-align:1px}
 @media (hover:hover){.chk:not([aria-disabled=true]):hover .box{transform:scale(1.06)}}
 @media (min-width:640px){.row{grid-template-columns:minmax(0,1fr) 212px;align-items:center}.chk{width:212px}}
 
@@ -836,7 +842,7 @@ function renderChrome() {
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0), txN = txSafe(t => t.badge(), 0);
   const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인', I.out], ['ho', '인계', I.swap], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestNew() ? `<span class="badge" aria-label="확인하지 않은 체크인·체크아웃 접수 ${guestNew()}건">${guestNew()}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && iqOpen().length ? `<span class="badge${iqOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건">${iqOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending].map(r => r.channel).filter(Boolean))].sort(); }
@@ -1198,6 +1204,34 @@ function markGuestSeen() {
   if (newest > state.guestSeenAt) { state.guestSeenAt = newest; gsSet(newest); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state.tab === 'guest' && !state.guestDay && state.staff) { markGuestSeen(); renderChrome(); } });
+/* 담당자 확인 체크 (2026-12-06): 접수 문서(guestLogs)에 누가·언제 확인했는지 기록 → 모든 PC에 같은 상태로 보인다.
+   - 확인은 직원 누구나, 해제는 점장만(PMS 반영 체크와 같은 규칙). Firestore 규칙이 checked·checkedBy·checkedByName·checkedAt 4개 필드만 허용한다.
+   - 숫자 배지 = 확인 전 접수 수. 이 기능 시작(GUEST_CHECK_SINCE) 이전 접수는 세지 않는다(지난 90일 기록이 한꺼번에 미확인으로 뜨는 것 방지).
+   - 실시간 목록(최근 150건) 안에서만 센다. */
+const GUEST_CHECK_SINCE = new Date('2026-12-06T00:00:00+09:00').getTime();
+const guestNeeds = x => !x.checked && ms(x.receivedAt) >= GUEST_CHECK_SINCE;
+const guestOpen = () => state.guest.filter(guestNeeds);
+async function toggleGuestCheck(id) {
+  const key = 'g:' + id; if (state.busy.has(key)) return;
+  const r = [...state.guest, ...(state.guestDayRows || [])].find(x => x.id === id); if (!r) return;
+  const want = !r.checked, u = state.staff; if (!u) return;
+  if (!want) {
+    if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
+    if (!confirm('담당자 확인을 해제하면 다시 확인 전 건수에 들어갑니다. 해제할까요?')) return;
+  }
+  state.busy.add(key); guestRender();
+  const data = want ? { checked: true, checkedBy: u.uid, checkedByName: u.name || '', checkedAt: serverTimestamp() }
+    : { checked: false, checkedBy: null, checkedByName: null, checkedAt: null };
+  try {
+    await updateDoc(doc(db, 'guestLogs', id), data);
+    // 지난 날짜 보기는 한 번 불러온 목록이라 화면 값을 직접 맞춘다(오늘 보기는 실시간 구독이 갱신)
+    (state.guestDayRows || []).filter(x => x.id === id).forEach(x => Object.assign(x, data, want ? { checkedAt: new Date() } : {}));
+    toast(want ? '담당자 확인을 기록했습니다.' : '확인을 해제했습니다.');
+  } catch (e) {
+    console.error('[guestCheck]', e);
+    toast(e.code === 'permission-denied' ? '이미 다른 담당자가 확인했거나 권한이 없습니다. 목록을 새로 확인하세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없습니다.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
+  } finally { state.busy.delete(key); renderChrome(); guestRender(); }
+}
 function guestFire(fresh) {
   try {
     chime('new'); sweep();
@@ -1220,8 +1254,11 @@ function guestCard(x) {
     ? [kv('일정', `${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}`), kv('차량', esc(x.carNumber)), kv('연락처', tel), kv('채널', esc(x.channel)), kv('도착', esc(x.arrivalTime)), kv('인원', x.totalGuests ? `${esc(x.totalGuests)}명` : '')]
     : [kv('객실', esc(x.roomNumber)), kv('상태', esc(x.roomStatus)), kv('문제', x.issueDetail && x.issueDetail !== '없음' ? esc(x.issueDetail) : ''), kv('흡연', esc(x.smokingCheck)), kv('평점', esc(x.rating))];
   const note = !ci && x.reviewText ? `<p style="margin:8px 0 0;font-size:13.5px;white-space:pre-wrap;word-break:break-word">${esc(x.reviewText)}</p>` : '';
-  return `<article class="card" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}<b style="font-size:16px">${esc(x.guestName)}</b><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}</article>`;
+  const done = !!x.checked, canToggle = !done || state.staff?.role === 'admin', busy = state.busy.has('g:' + x.id);
+  const chk = `<button class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gchk="${esc(x.id)}">
+      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.checkedByName || '')}</b><small>${fmtT(ms(x.checkedAt))} 확인 완료</small>` : `<b>담당자 확인</b><small>확인했으면 눌러 주세요</small>`}</span></button>`;
+  return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}<b style="font-size:16px">${esc(x.guestName)}</b><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${chk}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
    - 기본은 '오늘'(한국 시간). 오늘 접수는 실시간 목록(최근 150건)에서 오늘 것만 골라 보여 주므로 새 접수가 바로 뜬다.
@@ -1262,8 +1299,10 @@ async function loadGuestDay(day) {
 function renderGuest() {
   const p = $('#pane'), f = state.guestFilter, day = state.guestDay, today = kstYmd(), minDay = ymdAdd(today, -GUEST_KEEP_DAYS), shown = day || today;
   const kindLabel = f === 'checkin' ? '체크인 ' : f === 'checkout' ? '체크아웃 ' : '';
+  const open = guestOpen(), nIn = open.filter(x => x.kind === 'checkin').length, nOut = open.length - nIn;
+  const cnt = n => n ? `<span class="cnt" aria-label="담당자 확인 전 ${n}건">${n}</span>` : '';
   const seg = `<div class="seg" role="group" aria-label="보기">
-      <button data-g="all" aria-pressed="${f === 'all'}">전체</button><button data-g="checkin" aria-pressed="${f === 'checkin'}">체크인</button><button data-g="checkout" aria-pressed="${f === 'checkout'}">체크아웃</button></div>`;
+      <button data-g="all" aria-pressed="${f === 'all'}">전체${cnt(open.length)}</button><button data-g="checkin" aria-pressed="${f === 'checkin'}">체크인${cnt(nIn)}</button><button data-g="checkout" aria-pressed="${f === 'checkout'}">체크아웃${cnt(nOut)}</button></div>`;
   const picker = `<label style="display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink2)">접수일
       <input class="field" type="date" id="gday" value="${esc(shown)}" min="${minDay}" max="${today}" aria-label="접수일 선택 (기본은 오늘)" style="min-height:40px"></label>
     ${day ? `<button class="mini-btn" data-gday="reload">다시 불러오기</button><button class="mini-btn" data-gday="today">오늘로 돌아가기</button>` : ''}`;
@@ -1292,6 +1331,7 @@ function renderGuest() {
 function bindGuest() {
   const p = $('#pane');
   p.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { state.guestFilter = b.dataset.g; renderGuest(); }; });
+  p.querySelectorAll('[data-gchk]').forEach(b => { b.onclick = () => toggleGuestCheck(b.dataset.gchk); });
   const inp = $('#gday', p);
   if (inp) {
     inp.onchange = () => {
