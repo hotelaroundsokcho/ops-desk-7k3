@@ -216,6 +216,16 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .gcard.need .chk{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)}
 .gcard.need .chk .box{border-color:var(--amber)}
 .gcard.need .chk b{color:var(--amber-ink)} .gcard.need .chk small{color:var(--amber-ink);opacity:.8}
+.groom{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);display:grid;gap:6px;font-size:14px}
+.groom .rrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.groom .rlab{color:var(--ink2);font-weight:500}
+.groom .rno{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);font-weight:700;font-variant-numeric:tabular-nums}
+.groom .rnone{color:var(--ink3)}
+.groom .groom-in{min-height:40px;width:220px;max-width:100%}
+.groom .rmsg{font-size:12.5px;color:var(--ink2);margin:0}
+.groom .rmsg.warn{color:var(--amber-ink)} .groom .rmsg.bad{color:var(--rust-ink)} .groom .rmsg.good{color:var(--glass-ink)}
+.groom .mini-btn.busy{opacity:.55;pointer-events:none}
+.groom details{font-size:12.5px;color:var(--ink2)} .groom details ul{margin:6px 0 0;padding-left:18px}
 .seg .cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--rust);color:var(--on-rust);font-size:11px;vertical-align:1px}
 @media (hover:hover){.chk:not([aria-disabled=true]):hover .box{transform:scale(1.06)}}
 @media (min-width:640px){.row{grid-template-columns:minmax(0,1fr) 212px;align-items:center}.chk{width:212px}}
@@ -1232,6 +1242,106 @@ async function toggleGuestCheck(id) {
     toast(e.code === 'permission-denied' ? '이미 다른 담당자가 확인했거나 권한이 없습니다. 목록을 새로 확인하세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없습니다.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
   } finally { state.busy.delete(key); renderChrome(); guestRender(); }
 }
+/* 객실번호 입력 (2026-12-06 추가): 체크인 접수 카드에 객실을 적으면 체크인 시트(체크인_V1) X열 '객실'에 기록된다.
+   - 콘솔은 Firestore(guestLogs)에만 쓴다. 시트 반영은 호텔체크인API(GAS)가 1분마다 한다 → 새 공개 쓰기 주소를 만들지 않음.
+   - 모든 직원이 입력·수정 가능. 바꿀 때마다 누가·언제·무엇을→무엇으로 roomsLog 에 남는다(최근 30건, 규칙으로 강제).
+   - 객실은 실제 47실 목록만 허용(규칙에서도 같은 목록으로 검사). 한 접수에 여러 객실 가능(최대 10개).
+   - 같은 객실이 숙박 기간이 겹치는 다른 접수에 있으면 저장 전에 경고하고(막지는 않음) 카드에도 계속 표시한다.
+   - 시트 X열에 사람이 이미 다른 값을 적어 두었으면 GAS가 덮어쓰지 않고 '시트와 다름'으로 알려 준다.
+   - 기능 도입 전 접수는 시트 줄을 찾을 열쇠(AD열 콘솔키)가 없어 시트에 직접 적어야 한다. */
+const ROOMS = '304 307 313 319 409 416 505 514 517 608 609 711 717 718 803 814 816 912 1014 1019 1020 1105 1108 1109 1114 1215 1304 1306 1312 1413 1414 1418 1502 1521 1620 1701 1707 1721 1801 1810 1811 1825 1909 1916 1927 2005 2011'.split(' ');
+const ROOM_SET = new Set(ROOMS), ROOM_MAX = 10, ROOM_LOG_MAX = 30, ROOM_LATE_MS = 5 * 60000;
+let roomEdit = '';
+const roomDraft = {}, roomErr = {};
+function parseRooms(txt) {
+  const parts = String(txt || '').split(/[\s,，./·]+/).map(v => v.replace(/호$/, '').trim()).filter(Boolean);
+  const out = [], bad = [];
+  parts.forEach(v => { if (!ROOM_SET.has(v)) bad.push(v); else if (!out.includes(v)) out.push(v); });
+  return { rooms: out, bad };
+}
+const sameRooms = (a, b) => (a || []).join(',') === (b || []).join(',');
+function roomClashes(x, rooms) {   // 숙박 기간이 겹치는 다른 체크인 접수에 같은 객실이 있는지
+  const a1 = x.checkin || kstYmd(ms(x.receivedAt)), a2 = x.checkout || ymdAdd(a1, 1), seen = new Set(), out = [];
+  [...state.guest, ...(state.guestDayRows || [])].forEach(o => {
+    if (o.id === x.id || o.kind !== 'checkin' || seen.has(o.id) || !(o.rooms || []).length) return;
+    seen.add(o.id);
+    const b1 = o.checkin || kstYmd(ms(o.receivedAt)), b2 = o.checkout || ymdAdd(b1, 1);
+    if (!(a1 < b2 && b1 < a2)) return;
+    const hit = rooms.filter(r => o.rooms.includes(r));
+    if (hit.length) out.push({ o, hit });
+  });
+  return out;
+}
+function roomSyncMsg(x) {
+  if (!x.roomsRev) return '';
+  const pend = (x.sheetRev || 0) !== x.roomsRev;
+  if (!pend && x.sheetSync === 'ok') return `<p class="rmsg good">시트 X열에 반영했어요 · ${fmtT(ms(x.sheetSyncAt))}</p>`;
+  if (!pend && x.sheetSync === 'nokey') return '<p class="rmsg warn">이 접수는 시트에서 줄을 찾을 수 없어요(기능 도입 전 접수). 시트 X열에 직접 적어 주세요.</p>';
+  if (x.sheetSync === 'conflict') return `<p class="rmsg bad">시트 X열에 "${esc(x.sheetCurrent || '')}"가 이미 적혀 있어 바꾸지 않았어요. 시트 칸을 비우거나 같은 번호로 맞추면 1분 안에 다시 반영돼요.</p>`;
+  if (x.sheetSync === 'error') return '<p class="rmsg bad">시트 반영에 실패했어요. 1분마다 다시 시도하고 있어요. 계속되면 점장에게 알려 주세요.</p>';
+  if (Date.now() - ms(x.roomsAt) > ROOM_LATE_MS) return '<p class="rmsg bad">시트 반영이 5분 넘게 늦어지고 있어요. 시트 X열을 직접 확인하고 점장에게 알려 주세요.</p>';
+  return '<p class="rmsg">시트에 반영하는 중이에요(보통 1분 안에 끝나요).</p>';
+}
+function roomBlock(x) {
+  const rooms = x.rooms || [], editing = roomEdit === x.id, busy = state.busy.has('r:' + x.id), id = esc(x.id);
+  const clash = roomClashes(x, rooms);
+  const clashMsg = clash.length ? `<p class="rmsg bad">겹침 주의: ${clash.map(c => `${c.hit.join(', ')}호가 ${esc(c.o.guestName || '이름 없음')}(${esc(fmtD(c.o.checkin))}~${esc(fmtD(c.o.checkout))}) 접수에도 있어요`).join(' / ')}</p>` : '';
+  const log = x.roomsLog || [];
+  const hist = log.length ? `<details><summary>변경 이력 ${log.length}건</summary><ul>${[...log].reverse().map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc((e.from || []).join(', ') || '없음')} → ${esc((e.to || []).join(', ') || '없음')}</li>`).join('')}</ul></details>` : '';
+  if (editing) {
+    const v = roomDraft[x.id] ?? rooms.join(', ');
+    return `<div class="groom" data-stop="1"><div class="rrow"><label class="rlab" for="groom-${id}">객실</label>
+      <input class="field groom-in" id="groom-${id}" data-rin="${id}" value="${esc(v)}" inputmode="numeric" autocomplete="off" placeholder="예: 1306 또는 1701, 1927" aria-describedby="groom-h-${id}">
+      <button class="mini-btn${busy ? ' busy' : ''}" data-rsave="${id}">저장</button><button class="mini-btn" data-rcancel="${id}">취소</button></div>
+      <p class="rmsg${roomErr[x.id] ? ' bad' : ''}" id="groom-h-${id}" role="status">${esc(roomErr[x.id] || '여러 객실은 쉼표나 띄어쓰기로 구분해요. 전부 지우고 저장하면 객실이 비워져요.')}</p>${clashMsg}</div>`;
+  }
+  return `<div class="groom"><div class="rrow"><span class="rlab">객실</span>${rooms.length ? rooms.map(r => `<span class="rno">${esc(r)}</span>`).join('') : '<span class="rnone">아직 입력 전</span>'}
+      <button class="mini-btn" data-redit="${id}">${rooms.length ? '수정' : '객실 입력'}</button>${rooms.length && x.roomsByName ? `<span class="rmsg">${esc(x.roomsByName)} · ${fmtT(ms(x.roomsAt))}</span>` : ''}</div>
+    ${clashMsg}${roomSyncMsg(x)}${hist}</div>`;
+}
+function bindRooms(p) {
+  p.querySelectorAll('[data-redit]').forEach(b => { b.onclick = () => { roomEdit = b.dataset.redit; delete roomDraft[roomEdit]; delete roomErr[roomEdit]; renderGuest(); const i = document.getElementById('groom-' + roomEdit); if (i) { i.focus(); i.select(); } }; });
+  p.querySelectorAll('[data-rcancel]').forEach(b => { b.onclick = () => { const id = b.dataset.rcancel; delete roomDraft[id]; delete roomErr[id]; roomEdit = ''; renderGuest(); }; });
+  p.querySelectorAll('[data-rsave]').forEach(b => { b.onclick = () => saveRooms(b.dataset.rsave); });
+  p.querySelectorAll('[data-rin]').forEach(i => {
+    i.oninput = () => { roomDraft[i.dataset.rin] = i.value; };
+    i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveRooms(i.dataset.rin); } else if (e.key === 'Escape') { delete roomDraft[i.dataset.rin]; roomEdit = ''; renderGuest(); } };
+    i.onblur = () => { if (guestDirty) setTimeout(guestRender, 0); };
+  });
+}
+async function saveRooms(id) {
+  const key = 'r:' + id; if (state.busy.has(key)) return;
+  const x = [...state.guest, ...(state.guestDayRows || [])].find(o => o.id === id), u = state.staff;
+  if (!x || !u) return;
+  const inp = document.getElementById('groom-' + id), txt = inp ? inp.value : (roomDraft[id] ?? '');
+  const { rooms, bad } = parseRooms(txt);
+  if (bad.length) { roomDraft[id] = txt; roomErr[id] = `${bad.join(', ')}: 우리 호텔 객실 번호가 아니에요. 번호를 다시 확인해 주세요.`; return renderGuest(); }
+  if (rooms.length > ROOM_MAX) { roomDraft[id] = txt; roomErr[id] = `한 접수에는 객실을 ${ROOM_MAX}개까지 적을 수 있어요.`; return renderGuest(); }
+  const prev = x.rooms || [];
+  if (sameRooms(prev, rooms)) { delete roomDraft[id]; delete roomErr[id]; roomEdit = ''; toast('바뀐 내용이 없어요.'); return renderGuest(); }
+  const clash = roomClashes(x, rooms);
+  if (clash.length && !confirm(`겹침 주의\n${clash.map(c => `${c.hit.join(', ')}호 → ${c.o.guestName || '이름 없음'} (${fmtD(c.o.checkin)}~${fmtD(c.o.checkout)})`).join('\n')}\n\n숙박 기간이 겹치는 다른 접수에 같은 객실이 있어요. 그래도 저장할까요?`)) return;
+  const log0 = x.roomsLog || [];
+  const entry = { uid: u.uid, name: u.name || '', at: new Date(), from: prev, to: rooms };
+  const data = { rooms, roomsRev: (x.roomsRev || 0) + 1, roomsBy: u.uid, roomsByName: u.name || '', roomsAt: serverTimestamp(), roomsPending: true, roomsLog: [...(log0.length >= ROOM_LOG_MAX ? log0.slice(1) : log0), entry] };
+  state.busy.add(key); roomDraft[id] = txt; delete roomErr[id]; guestRender();
+  try {
+    await updateDoc(doc(db, 'guestLogs', id), data);
+    (state.guestDayRows || []).filter(o => o.id === id).forEach(o => Object.assign(o, data, { roomsAt: new Date() }));
+    delete roomDraft[id]; roomEdit = '';
+    toast(rooms.length ? `객실 ${rooms.join(', ')} 저장했어요. 시트에는 1분 안에 반영돼요.` : '객실을 비웠어요. 시트에는 1분 안에 반영돼요.');
+  } catch (e) {
+    console.error('[guestRooms]', e);
+    roomErr[id] = e.code === 'permission-denied' ? '저장하지 못했어요. 다른 직원이 방금 바꿨을 수 있어요. 취소를 누르고 다시 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없어요.' : '저장하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.';
+  } finally {
+    state.busy.delete(key);
+    if (!roomEdit && document.activeElement?.classList.contains('groom-in')) document.activeElement.blur();   // 저장이 끝났으면 입력 칸을 닫는다
+    guestRender();
+  }
+}
+setInterval(() => {   // 시트 반영 대기 중인 카드가 있으면 '늦어짐' 안내가 제때 바뀌도록 1분마다 다시 그림
+  if (state.tab === 'guest' && [...state.guest, ...(state.guestDayRows || [])].some(o => o.roomsRev && (o.sheetRev || 0) !== o.roomsRev)) guestRender();
+}, 60000);
 function guestFire(fresh) {
   try {
     chime('new'); sweep();
@@ -1258,7 +1368,7 @@ function guestCard(x) {
   const chk = `<button class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gchk="${esc(x.id)}">
       <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.checkedByName || '')}</b><small>${fmtT(ms(x.checkedAt))} 확인 완료</small>` : `<b>담당자 확인</b><small>확인했으면 눌러 주세요</small>`}</span></button>`;
   return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}<b style="font-size:16px">${esc(x.guestName)}</b><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${chk}</article>`;
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? roomBlock(x) : ''}${chk}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
    - 기본은 '오늘'(한국 시간). 오늘 접수는 실시간 목록(최근 150건)에서 오늘 것만 골라 보여 주므로 새 접수가 바로 뜬다.
@@ -1269,7 +1379,7 @@ function guestCard(x) {
 const GUEST_DAY_MAX = 300, GUEST_KEEP_DAYS = 90, GUEST_LIVE_MAX = 150;
 const kstYmd = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
 const ymdAdd = (s, n) => kstYmd(new Date(s + 'T12:00:00+09:00').getTime() + n * 86400000);
-const guestPickerOpen = () => document.activeElement && document.activeElement.id === 'gday';
+const guestPickerOpen = () => !!document.activeElement && (document.activeElement.id === 'gday' || document.activeElement.classList.contains('groom-in'));   // 날짜 칸·객실 입력 중에는 다시 그리지 않음
 let guestDirty = false, guestToday = kstYmd();
 function guestShowToday() { state.guestDaySeq++; state.guestDay = ''; state.guestDayRows = null; state.guestDayError = false; }
 function guestRender() {   // 날짜 칸을 만지는 중이면 다시 그리지 않고 미뤘다가 칸을 벗어날 때 그린다(선택창 닫힘 방지)
@@ -1332,6 +1442,7 @@ function bindGuest() {
   const p = $('#pane');
   p.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { state.guestFilter = b.dataset.g; renderGuest(); }; });
   p.querySelectorAll('[data-gchk]').forEach(b => { b.onclick = () => toggleGuestCheck(b.dataset.gchk); });
+  bindRooms(p);
   const inp = $('#gday', p);
   if (inp) {
     inp.onchange = () => {
