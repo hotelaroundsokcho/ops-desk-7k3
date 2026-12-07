@@ -1,0 +1,27 @@
+// ───── 채널 침묵 경고 '확인함' (2026-12-07 추가) ─────
+// 문서 id = 수집기 침묵 감지 채널 id. 수집기 상태 문서(config/inqHeartbeat)와 분리, 직원은 이 문서만 쓴다.
+// lastAt 은 지금 수집기가 기록한 그 채널의 마지막 수신 시각과 같아야 한다(가짜 시각으로 횟수 초기화 불가).
+// 같은 침묵 구간에서는 14일이 지난 뒤에만, 연속 2번까지. 새 메일로 마지막 수신 시각이 바뀌면 1번부터 다시.
+match /inqSilenceAcks/{src} {
+  function silNx() { return request.resource.data; }
+  function silHbLast() { return get(/databases/$(database)/documents/config/inqHeartbeat).data.silence[src].lastAt; }
+  function silStreakOk() {
+    return (resource == null || resource.data.lastAt != silNx().lastAt)
+      ? silNx().streak == 1
+      : (silNx().streak == resource.data.streak + 1 && silNx().streak <= 2
+         && request.time > resource.data.at + duration.value(14, 'd'));
+  }
+  allow read: if isStaff();
+  allow create, update: if isStaff()
+    && src in ['tripapp', 'tripmail', 'booking', 'agoda', 'expedia']
+    && silNx().keys().hasOnly(['lastAt', 'streak', 'by', 'byName', 'at'])
+    && silNx().keys().hasAll(['lastAt', 'streak', 'by', 'byName', 'at'])
+    && silNx().by == request.auth.uid
+    && silNx().byName == myName()
+    && silNx().at == request.time
+    && silNx().lastAt is timestamp && silNx().lastAt == silHbLast()
+    && silNx().streak is int
+    && silStreakOk();
+  allow delete: if isAdmin();
+}
+
