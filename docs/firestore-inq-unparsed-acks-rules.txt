@@ -1,0 +1,17 @@
+// ───── 읽지 못한 문의 메일 '처리함' 기록 (2026-12-07 추가) ─────
+// 새 블록 추가만 한다. 기존 블록은 한 글자도 바꾸지 않는다.
+// 위치: 맨 끝 match /{document=**} 블록 바로 위(있으면), 없으면 match /databases/{database}/documents { ... } 안 마지막.
+// 문서 id = Gmail 메시지 id(16진수). 직원은 본인 명의·서버 시각으로 한 번만 만들 수 있고, 고치거나 지울 수 없다.
+// 잘못 누른 기록은 점장만 지울 수 있다(콘솔 화면에는 되돌리기 버튼을 두지 않음 — Firebase 콘솔에서 문서 삭제).
+match /inqUnparsedAcks/{mailId} {
+  allow read: if isStaff();
+  allow create: if isStaff()
+    && mailId.matches('^[0-9a-f]{10,20}$')
+    && request.resource.data.keys().hasOnly(['by', 'byName', 'at'])
+    && request.resource.data.keys().hasAll(['by', 'byName', 'at'])
+    && request.resource.data.by == request.auth.uid
+    && request.resource.data.byName == myName()
+    && request.resource.data.at == request.time;
+  allow update: if false;
+  allow delete: if isAdmin();
+}

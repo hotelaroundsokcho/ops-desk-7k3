@@ -158,6 +158,12 @@ button.pill{border:0;cursor:pointer}
 .banner .grow{flex:1;min-width:0}
 .banner button{min-height:36px;padding:0 14px;border-radius:999px;border:0;background:color-mix(in srgb,currentColor 14%,transparent);color:inherit;font-weight:700}
 .b-bad{background:var(--rust-t);color:var(--rust-ink)} .b-warn{background:var(--amber-t);color:var(--amber-ink)} .b-info{background:var(--sea-t);color:var(--sea-d)}
+.banner.unp{align-items:flex-start} .unp-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.unp-list li{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 12px;border-radius:12px;background:color-mix(in srgb,currentColor 8%,transparent)}
+.unp-t{min-width:0;flex:1 1 220px} .unp-t b{display:block;overflow-wrap:anywhere} .unp-t small{display:block;opacity:.8;font-size:12.5px;margin-top:2px}
+.unp-a{display:flex;gap:8px;flex:none} .unp-a a{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 14px;border-radius:999px;color:inherit;font-weight:700;text-decoration:none;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,currentColor 35%,transparent)}
+.unp-a svg{width:16px;height:16px} .unp-a button{display:inline-flex;align-items:center;gap:6px} .unp-a button.busy{opacity:.55}
+.unp-a a:focus-visible,.unp-a button:focus-visible{outline:2px solid currentColor;outline-offset:2px} .unp-more{margin:8px 0 0;font-size:12.5px;opacity:.85}
 
 /* ═══════════ 도구 줄 ═══════════ */
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;align-items:center}
@@ -465,7 +471,7 @@ I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-widt
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   filter: { scope: 'pending', channel: '', q: '' }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -559,7 +565,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopTaxInv(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); }
+function stopData() { stopHandover(); stopTaxInv(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -1128,6 +1134,10 @@ function startInquiries() {
     renderChrome(); if (state.tab === 'inq') renderInq();
   }, iqErr));
   unsubs.push(onSnapshot(doc(db, 'config', 'inqHeartbeat'), s => { state.inqHb = s.exists() ? s.data() : null; state.inqHbLoaded = true; renderChrome(); if (state.tab === 'inq') renderInq(); }, e => { console.error(e); state.inqHbLoaded = true; }));
+  // 읽지 못한 문의 메일 '처리함' 기록(2026-12-07). 규칙이 아직 없거나 읽기 실패면 버튼만 숨기고 경고·Gmail 링크는 그대로 보인다.
+  unsubs.push(onSnapshot(query(collection(db, 'inqUnparsedAcks'), orderBy('at', 'desc'), limit(200)), s => {
+    state.unpAcks = new Map(s.docs.map(d => [d.id, d.data()])); state.unpAckErr = false; renderChrome(); if (state.tab === 'inq') renderInq();
+  }, e => { console.error(e); state.unpAckErr = true; renderChrome(); if (state.tab === 'inq') renderInq(); }));
 }
 function iqFire(all) {
   const ops = all.filter(d => d.kind === 'ops'), fresh = all.filter(d => d.kind !== 'ops');
@@ -1152,9 +1162,36 @@ function iqBanners() {
   if (state.tab === 'inq') iqWatch().forEach(w => b.push(w.kind === 'new'
     ? `<div class="banner b-warn">${I.alert}<div class="grow"><b>OTA에서 처음 보는 주소로 메일이 왔습니다:</b> ${esc(w.key)} (${w.count}통${w.subject ? `, 예: "${esc(w.subject)}"` : ''}). 문의 메일 주소가 바뀐 것이면 이 탭에 문의가 들어오지 않습니다. Gmail에서 확인해 주세요.</div></div>`
     : `<div class="banner b-warn">${I.alert}<div class="grow"><b>${esc(w.label)} 메일이 ${w.days}일째 없습니다.</b> 평소라면 ${w.lim}일 안에 한 통은 오는 채널입니다. 발신 주소가 바뀌었을 수 있으니 관리자 화면과 Gmail을 확인해 주세요.</div></div>`));
-  const bad = hb ? [].concat(Array.isArray(hb.recentUnparsed) ? hb.recentUnparsed : [], Array.isArray(hb.opsUnparsed) ? hb.opsUnparsed : []).filter(x => Date.now() - ms(x.at) < 86400000) : [];
-  if (bad.length) b.push(`<div class="banner b-warn">${I.alert}<div class="grow">읽지 못한 문의 메일이 <b>${bad.length}건</b> 있습니다. Gmail에서 직접 확인해 주세요.</div></div>`);
+  const bad = unpOpen();
+  if (bad.length) {
+    const rows = bad.slice(0, UNP_SHOW).map(x => {
+      const busy = state.busy.has('unp:' + x.id);
+      const open = x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(x.subject || '메일')} Gmail에서 열기">${I.ext}Gmail에서 열기</a>` : '';
+      const ack = x.id && !state.unpAckErr ? `<button class="${busy ? 'busy' : ''}" data-act="unpack" data-id="${esc(x.id)}"${busy ? ' disabled' : ''}>${I.check}처리함</button>` : '';
+      return `<li><div class="unp-t"><b>${esc(x.subject || '(제목 없음)')}</b><small>${esc(fmtT(x.at))} 도착 · ${esc(x.reason || '')}</small></div><div class="unp-a">${open}${ack}</div></li>`;
+    }).join('');
+    const more = bad.length > UNP_SHOW ? `<p class="unp-more">외 ${bad.length - UNP_SHOW}건은 Gmail에서 확인해 주세요.</p>` : '';
+    b.push(`<div class="banner b-warn unp">${I.alert}<div class="grow">수집기가 읽지 못한 OTA 메일이 <b>${bad.length}건</b> 있습니다. 메일을 열어 직접 처리한 뒤 '처리함'을 눌러 주세요.<ul class="unp-list">${rows}</ul>${more}</div></div>`);
+  }
   return b;
+}
+/* 읽지 못한 문의 메일(수집기 recentUnparsed·opsUnparsed) 중 '처리함'이 없는 것. 메일 도착 후 UNP_KEEP_MS 가 지나면 처리하지 않았어도 목록에서 빠진다(수집기 보관 기간과 같음). */
+const UNP_KEEP_MS = 3 * 86400000, UNP_SHOW = 5;
+const unpMailId = x => { const id = String(x.id || (/#all\/([0-9a-f]{10,20})$/i.exec(String(x.gmailUrl || '')) || [])[1] || ''); return /^[0-9a-f]{10,20}$/i.test(id) ? id : ''; };
+function unpOpen() {
+  const hb = state.inqHb; if (!hb) return [];
+  const seen = new Set(), now = Date.now();
+  return [].concat(Array.isArray(hb.recentUnparsed) ? hb.recentUnparsed : [], Array.isArray(hb.opsUnparsed) ? hb.opsUnparsed : [])
+    .map(x => x && ({ id: unpMailId(x), at: ms(x.at), subject: String(x.subject || ''), reason: String(x.reason || ''), url: /^https:\/\/mail\.google\.com\//.test(String(x.gmailUrl || '')) ? String(x.gmailUrl) : '' }))
+    .filter(x => x && x.at && now - x.at < UNP_KEEP_MS && !(x.id && state.unpAcks.has(x.id)) && !seen.has(x.id || x.subject + x.at) && seen.add(x.id || x.subject + x.at))
+    .sort((a, z) => z.at - a.at);
+}
+async function unpAck(id) {
+  const key = 'unp:' + id; if (!id || state.busy.has(key)) return;
+  state.busy.add(key); renderChrome(); if (state.tab === 'inq') renderInq();
+  try { await setDoc(doc(db, 'inqUnparsedAcks', id), { by: state.staff.uid, byName: state.staff.name || '', at: serverTimestamp() }); toast('처리함으로 표시했습니다.'); }
+  catch (e) { console.error(e); toast(state.unpAcks.has(id) ? '이미 다른 직원이 처리했습니다.' : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+  finally { state.busy.delete(key); renderChrome(); if (state.tab === 'inq') renderInq(); }
 }
 
 function iqCard(d, rise) {
@@ -1680,6 +1717,7 @@ document.addEventListener('click', async e => {
   else if (a === 'trend') loadTrend();
   else if (a === 'csv') downloadCsv();
   else if (a === 'iqdone') iqSetDone(d.id, d.v === '1');
+  else if (a === 'unpack') unpAck(d.id);
   else if (a === 'iqscope') { state.inqFilter.scope = d.v; renderInq(); }
   else if (a === 'iqch') { state.inqFilter.channel = d.v; renderInq(); }
   else if (a === 'iqfull') { state.inqFull.has(d.id) ? state.inqFull.delete(d.id) : state.inqFull.add(d.id); renderInq(); }
