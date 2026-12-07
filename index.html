@@ -210,6 +210,10 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true] .box{background:var(--glass);border-color:var(--glass)} .chk[aria-checked=true] .box svg{opacity:1}
 .chk[aria-checked=true] b{color:var(--glass-ink)}
 .chk[aria-disabled=true]{cursor:default}
+.gcard .chk.noroom{opacity:.62}
+.gcard.need .chk.noroom{background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line)}
+.gcard.need .chk.noroom .box{border-color:var(--ink3);border-style:dashed}
+.gcard.need .chk.noroom b,.gcard.need .chk.noroom small{color:var(--ink2)}
 .chk.busy{opacity:.55;pointer-events:none}
 /* 체크인·체크아웃 접수 담당자 확인 (2026-12-06) */
 .gcard .chk{margin-top:12px;min-height:48px;width:auto;min-width:240px;max-width:100%;padding-right:22px}
@@ -1313,10 +1317,20 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 const GUEST_CHECK_SINCE = new Date('2026-12-06T00:00:00+09:00').getTime();
 const guestNeeds = x => !x.checked && ms(x.receivedAt) >= GUEST_CHECK_SINCE;
 const guestOpen = () => state.guest.filter(guestNeeds);
+/* 객실 먼저 (2026-12-07 보스 요청): 체크인 접수는 객실을 저장해야 담당자 확인을 누를 수 있다. Firestore 규칙에서도 같은 조건을 검사한다.
+   - 체크아웃 접수는 게스트가 객실을 직접 적으므로 대상 아님.
+   - 예외: 점장은 객실 없이도 확인할 수 있다(중복 접수 등 객실이 필요 없는 건). 화면에서 한 번 더 묻는다.
+   - 이미 확인된 접수는 객실을 수정할 수는 있지만 전부 비울 수는 없다(확인 완료인데 객실이 빈 상태 방지). 비우려면 점장이 확인을 먼저 해제.
+   - 이 규칙 이전에 확인된 접수는 그대로 둔다. */
+const guestNeedsRoom = x => x.kind === 'checkin' && !x.checked && !(x.rooms || []).length;
 async function toggleGuestCheck(id) {
   const key = 'g:' + id; if (state.busy.has(key)) return;
   const r = [...state.guest, ...(state.guestDayRows || [])].find(x => x.id === id); if (!r) return;
   const want = !r.checked, u = state.staff; if (!u) return;
+  if (want && guestNeedsRoom(r)) {   // 객실 입력 전 체크인 접수: 직원은 확인 불가, 점장만 사유 확인 후 예외 처리(중복 접수 등)
+    if (u.role !== 'admin') return toast('객실을 먼저 입력해 주세요. 객실을 저장하면 확인할 수 있어요.');
+    if (!confirm('이 접수에는 객실이 없습니다.\n중복 접수처럼 객실을 적을 필요가 없는 건만 객실 없이 확인하세요.\n\n객실 없이 확인할까요?')) return;
+  }
   if (!want) {
     if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
     if (!confirm('담당자 확인을 해제하면 다시 확인 전 건수에 들어갑니다. 해제할까요?')) return;
@@ -1410,6 +1424,7 @@ async function saveRooms(id) {
   if (bad.length) { roomDraft[id] = txt; roomErr[id] = `${bad.join(', ')}: 우리 호텔 객실 번호가 아니에요. 번호를 다시 확인해 주세요.`; return renderGuest(); }
   if (rooms.length > ROOM_MAX) { roomDraft[id] = txt; roomErr[id] = `한 접수에는 객실을 ${ROOM_MAX}개까지 적을 수 있어요.`; return renderGuest(); }
   const prev = x.rooms || [];
+  if (x.checked && !rooms.length && prev.length) { roomDraft[id] = txt; roomErr[id] = '확인 완료된 접수는 객실을 전부 비울 수 없어요. 바꿀 객실 번호를 적거나, 점장에게 확인 해제를 요청해 주세요.'; return renderGuest(); }
   if (sameRooms(prev, rooms)) { delete roomDraft[id]; delete roomErr[id]; roomEdit = ''; toast('바뀐 내용이 없어요.'); return renderGuest(); }
   const clash = roomClashes(x, rooms);
   if (clash.length && !confirm(`겹침 주의\n${clash.map(c => `${c.hit.join(', ')}호 → ${c.o.guestName || '이름 없음'} (${fmtD(c.o.checkin)}~${fmtD(c.o.checkout)})`).join('\n')}\n\n숙박 기간이 겹치는 다른 접수에 같은 객실이 있어요. 그래도 저장할까요?`)) return;
@@ -1456,9 +1471,11 @@ function guestCard(x) {
     ? [kv('일정', `${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}`), kv('차량', esc(x.carNumber)), kv('연락처', tel), kv('채널', esc(x.channel)), kv('도착', esc(x.arrivalTime)), kv('인원', x.totalGuests ? `${esc(x.totalGuests)}명` : '')]
     : [kv('객실', esc(x.roomNumber)), kv('상태', esc(x.roomStatus)), kv('문제', x.issueDetail && x.issueDetail !== '없음' ? esc(x.issueDetail) : ''), kv('흡연', esc(x.smokingCheck)), kv('평점', esc(x.rating))];
   const note = !ci && x.reviewText ? `<p style="margin:8px 0 0;font-size:13.5px;white-space:pre-wrap;word-break:break-word">${esc(x.reviewText)}</p>` : '';
-  const done = !!x.checked, canToggle = !done || state.staff?.role === 'admin', busy = state.busy.has('g:' + x.id);
-  const chk = `<button class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gchk="${esc(x.id)}">
-      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.checkedByName || '')}</b><small>${fmtT(ms(x.checkedAt))} 확인 완료</small>` : `<b>담당자 확인</b><small>확인했으면 눌러 주세요</small>`}</span></button>`;
+  const done = !!x.checked, isAdm = state.staff?.role === 'admin', noRoom = guestNeedsRoom(x), busy = state.busy.has('g:' + x.id);
+  const canToggle = done ? isAdm : (!noRoom || isAdm);
+  const hint = noRoom ? (isAdm ? '객실을 먼저 입력해 주세요 · 중복 접수면 객실 없이 확인' : '객실을 먼저 입력해 주세요') : '확인했으면 눌러 주세요';
+  const chk = `<button class="chk${busy ? ' busy' : ''}${noRoom ? ' noroom' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gchk="${esc(x.id)}">
+      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.checkedByName || '')}</b><small>${fmtT(ms(x.checkedAt))} 확인 완료${x.kind === 'checkin' && !(x.rooms || []).length ? ' · 객실 없음' : ''}</small>` : `<b>담당자 확인</b><small>${hint}</small>`}</span></button>`;
   return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}<b style="font-size:16px">${esc(x.guestName)}</b><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? roomBlock(x) : ''}${chk}</article>`;
 }
