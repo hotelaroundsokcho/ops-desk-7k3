@@ -1,0 +1,111 @@
+// ───────── 업무지시 (2026-12-08 추가) ─────────
+// 넣는 위치: 운영 규칙의 '그 외 전부 차단'(match /{document=**}) 바로 앞. 공통 함수 isStaff·isAdmin·myName·activeStaff·staffName 은 기존 것을 쓴다.
+// 핵심: released == true 가 되기 전에는 받는 사람도 읽을 수 없다(화면에서 숨기는 것이 아니라 서버가 거부).
+// 공개(released=true)는 ① 호텔체크인API GAS 의 1분 트리거(서비스 계정) 또는 ② 점장 콘솔이, 서버 시각이 releaseAt 을 지난 뒤에만 한다.
+//   ※ request.time 을 읽기 규칙에 직접 쓰지 않는 이유: 실시간 구독은 구독을 연 시점의 시각으로 판정돼(에뮬레이터 확인) 시각이 지나도 안 보이거나 거부될 수 있다.
+// 작성·수정·취소·종결은 점장만. 받는 사람은 자기 칸(rcpt.<본인 uid>)만, 확인 → 완료 순서로만 쓸 수 있다.
+match /workOrders/{id} {
+  function woNx() { return request.resource.data; }
+  function woOld() { return resource.data; }
+  function woMe() { return request.auth.uid; }
+  function woChangedOnly(f) { return woNx().diff(woOld()).affectedKeys().hasOnly(f); }
+  function woMoved(a) { return woNx().lastAction == a && woNx().actionAt == request.time && woNx().updatedAt == request.time; }
+  function woReleased(d) { return d.released == true; }
+  function woIsRcpt(d) { return woMe() in d.toUids; }
+  // 받는 사람 1~10명, 중복 없음, 작성자 본인 제외, 이름표(toNames)는 받는 사람과 같은 열쇠
+  function woValidRcpt(x) {
+    return x.toUids is list && x.toUids.size() >= 1 && x.toUids.size() <= 10
+      && x.toUids.toSet().size() == x.toUids.size()
+      && !(x.fromUid in x.toUids)
+      && x.toNames is map && x.toNames.keys().toSet() == x.toUids.toSet();
+  }
+  function woValidContent(x) {
+    return x.title is string && x.title.trim().size() >= 1 && x.title.size() <= 80
+      && x.memo is string && x.memo.size() <= 2000
+      && x.due is string && (x.due == '' || x.due.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))
+      && x.urgent is bool
+      && x.releaseAt is timestamp;
+  }
+  function woCreate() {
+    let x = woNx();
+    return x.keys().hasOnly(['title', 'memo', 'due', 'urgent', 'fromUid', 'fromName', 'toUids', 'toNames', 'releaseAt', 'scheduled', 'released', 'releasedAt', 'status', 'rcpt', 'createdAt', 'lastAction', 'actionAt', 'updatedAt'])
+      && x.keys().hasAll(['title', 'memo', 'due', 'urgent', 'fromUid', 'fromName', 'toUids', 'toNames', 'releaseAt', 'scheduled', 'released', 'releasedAt', 'status', 'rcpt', 'createdAt', 'lastAction', 'actionAt', 'updatedAt'])
+      && x.fromUid == woMe() && x.fromName == myName()
+      && woValidRcpt(x) && woValidContent(x)
+      && x.status == 'open' && x.rcpt == {}
+      && x.createdAt == request.time && woMoved('send')
+      // 바로 보냄 = 서버 시각 그대로 + 즉시 공개, 예약 = 지금보다 뒤 & 60일 이내 + 미공개
+      && ((x.scheduled == false && x.releaseAt == request.time && x.released == true && x.releasedAt == request.time)
+          || (x.scheduled == true && x.releaseAt > request.time && x.releaseAt < request.time + duration.value(60, 'd')
+              && x.released == false && x.releasedAt == null));
+  }
+  // 공개 전 수정: 내용·받는 사람·예약 시각. 새 예약 시각도 지금 이후여야 한다. '지금 보내기'로 바꾸면 그 자리에서 공개.
+  function woEdit() {
+    return woMoved('edit') && woOld().status == 'open' && woOld().released == false
+      && woChangedOnly(['title', 'memo', 'due', 'urgent', 'toUids', 'toNames', 'releaseAt', 'scheduled', 'released', 'releasedAt', 'lastAction', 'actionAt', 'updatedAt'])
+      && woValidRcpt(woNx()) && woValidContent(woNx())
+      && ((woNx().scheduled == false && woNx().releaseAt == request.time && woNx().released == true && woNx().releasedAt == request.time)
+          || (woNx().scheduled == true && woNx().releaseAt > request.time && woNx().releaseAt < request.time + duration.value(60, 'd')
+              && woNx().released == false && woNx().releasedAt == null));
+  }
+  // 예약 공개(점장 콘솔 보조 경로): 서버 시각이 예약 시각을 지난 뒤에만, 공개 표시만 바꾼다. 기록은 남기지 않는다(GAS 와 같은 동작).
+  function woRelease() {
+    return woOld().status == 'open' && woOld().released == false && request.time >= woOld().releaseAt
+      && woChangedOnly(['released', 'releasedAt'])
+      && woNx().released == true && woNx().releasedAt == request.time;
+  }
+  function woCancel() {
+    return woMoved('cancel') && woOld().status == 'open'
+      && woChangedOnly(['status', 'endedAt', 'closedByName', 'lastAction', 'actionAt', 'updatedAt'])
+      && woNx().status == 'cancelled' && woNx().endedAt == request.time && woNx().closedByName == myName();
+  }
+  function woClose() {
+    return woMoved('close') && woOld().status == 'open' && woReleased(woOld())
+      && woChangedOnly(['status', 'endedAt', 'closedByName', 'lastAction', 'actionAt', 'updatedAt'])
+      && woNx().status == 'closed' && woNx().endedAt == request.time && woNx().closedByName == myName();
+  }
+  // 받는 사람: 확인(처음 한 번) → 완료(확인 뒤 한 번). 자기 칸만, 서버 시각·본인 이름만.
+  function woSeen() {
+    let r = woNx().rcpt[woMe()];
+    return woMoved('seen') && woOld().status == 'open' && woReleased(woOld()) && woIsRcpt(woOld())
+      && woChangedOnly(['rcpt', 'lastAction', 'actionAt', 'updatedAt'])
+      && woNx().rcpt.diff(woOld().rcpt).affectedKeys().hasOnly([woMe()])
+      && !(woMe() in woOld().rcpt)
+      && r.keys().hasOnly(['name', 'seenAt']) && r.name == myName() && r.seenAt == request.time;
+  }
+  function woDone() {
+    let o = woOld().rcpt[woMe()];
+    let r = woNx().rcpt[woMe()];
+    return woMoved('done') && woOld().status == 'open' && woReleased(woOld()) && woIsRcpt(woOld())
+      && woChangedOnly(['rcpt', 'lastAction', 'actionAt', 'updatedAt'])
+      && woNx().rcpt.diff(woOld().rcpt).affectedKeys().hasOnly([woMe()])
+      && (woMe() in woOld().rcpt) && !('doneAt' in o)
+      && r.keys().hasOnly(['name', 'seenAt', 'doneAt', 'result'])
+      && r.name == o.name && r.seenAt == o.seenAt && r.doneAt == request.time
+      && r.result is string && r.result.size() <= 500;
+  }
+
+  allow read: if isStaff() && (isAdmin() || (woIsRcpt(resource.data) && woReleased(resource.data)));
+  allow create: if isAdmin() && woCreate();
+  allow update: if isStaff() && (
+    (isAdmin() && (woEdit() || woRelease() || woCancel() || woClose()))
+    || woSeen() || woDone());
+  allow delete: if false;
+
+  // 감사 기록: 본문 변경과 같은 저장 묶음에서만 추가, 수정·삭제 불가
+  match /logs/{lid} {
+    function woParent() { return get(/databases/$(database)/documents/workOrders/$(id)).data; }
+    function woParentAfter() { return getAfter(/databases/$(database)/documents/workOrders/$(id)).data; }
+    allow read: if isStaff() && (isAdmin() || (request.auth.uid in woParent().toUids && woParent().released == true));
+    allow create: if isStaff()
+      && request.resource.data.keys().hasOnly(['uid', 'name', 'action', 'note', 'at'])
+      && request.resource.data.uid == request.auth.uid
+      && request.resource.data.name == myName()
+      && request.resource.data.action in ['send', 'edit', 'seen', 'done', 'close', 'cancel']
+      && request.resource.data.note is string && request.resource.data.note.size() <= 600
+      && request.resource.data.at == request.time
+      && woParentAfter().updatedAt == request.time
+      && woParentAfter().lastAction == request.resource.data.action;
+    allow update, delete: if false;
+  }
+}
