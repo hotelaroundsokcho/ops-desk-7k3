@@ -482,7 +482,7 @@ const alerts = { primed: false, seen: new Map(), ctx: null, lastUrgent: 0, wake:
 let app, auth, db, unsubs = [];
 let loTimer = 0;
 let ho = null, hoGen = 0, hoFailed = false, hoSig = '';   // 업무인수인계 모듈 상태
-let wo = null, woGen = 0, woFailed = false, woSig = '';   // 업무지시 모듈 상태
+let wo = null, woGen = 0, woFailed = false, woSig = '';   // 도전업무 모듈 상태
 let tx = null, txGen = 0, txFailed = false, txSig = '';   // 전자세금계산서 모듈 상태(2026-12-04)
 I.out = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H9"/><path d="M14 8l4 4-4 4M18 12H9.5"/></svg>';
 I.ext = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>';
@@ -614,8 +614,8 @@ function renderHandover() {
   p.innerHTML = ho || hoFailed ? '<div class="empty"><b>인계 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>인계를 불러오는 중입니다</b></div>';
 }
 
-/* ───────── 업무지시(별도 파일 workorder.js, 2026-12-08) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const WO_VER = '20261208a';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+/* ───────── 도전업무(별도 파일 workorder.js, 2026-12-08) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
+const WO_VER = '20261208b';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const woSafe = (fn, fallback) => { try { return wo ? fn(wo) : fallback; } catch (e) { console.error('[workorder]', e); return fallback; } };
 function startWorkOrder() {
   const gen = ++woGen; woFailed = false;
@@ -639,7 +639,7 @@ function woRefresh() {
 function renderWorkOrder() {
   const p = $('#pane'); if (!p) return;
   if (wo) { try { wo.render(p); return; } catch (e) { console.error('[workorder] render', e); } }
-  p.innerHTML = wo || woFailed ? '<div class="empty"><b>업무지시 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>업무지시를 불러오는 중입니다</b></div>';
+  p.innerHTML = wo || woFailed ? '<div class="empty"><b>도전업무 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>도전업무를 불러오는 중입니다</b></div>';
 }
 
 /* ───────── 전자세금계산서(별도 파일 taxinv.js, 2026-12-04) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
@@ -911,8 +911,8 @@ function renderChrome() {
 
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0), woN = woSafe(w => w.badge(), 0), txN = txSafe(t => t.badge(), 0);
-  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인', I.out], ['ho', '인계', I.swap], ['wo', '업무지시', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 업무지시 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인', I.out], ['ho', '인계', I.swap], ['wo', '도전업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 도전업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending].map(r => r.channel).filter(Boolean))].sort(); }
