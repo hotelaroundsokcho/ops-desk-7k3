@@ -3,7 +3,9 @@
 // 핵심: released == true 가 되기 전에는 받는 사람도 읽을 수 없다(화면에서 숨기는 것이 아니라 서버가 거부).
 // 공개(released=true)는 ① 호텔체크인API GAS 의 1분 트리거(서비스 계정) 또는 ② 점장 콘솔이, 서버 시각이 releaseAt 을 지난 뒤에만 한다.
 //   ※ request.time 을 읽기 규칙에 직접 쓰지 않는 이유: 실시간 구독은 구독을 연 시점의 시각으로 판정돼(에뮬레이터 확인) 시각이 지나도 안 보이거나 거부될 수 있다.
-// 작성·수정·취소·종결은 점장만. 받는 사람은 자기 칸(rcpt.<본인 uid>)만, 확인 → 완료 순서로만 쓸 수 있다.
+// 작성·예약: 점장·부점장·매니저(직원 문서 title 로 서버가 확인, title 은 점장만 바꿀 수 있음).
+// 수정·취소·종결·공개와 공개 전 열람: 쓴 사람 본인(fromUid) 또는 점장(admin). (2026-12-08 오후 변경, 이전: 점장만)
+// 받는 사람은 자기 칸(rcpt.<본인 uid>)만, 확인 → 완료 순서로만 쓸 수 있다.
 match /workOrders/{id} {
   function woNx() { return request.resource.data; }
   function woOld() { return resource.data; }
@@ -12,6 +14,8 @@ match /workOrders/{id} {
   function woMoved(a) { return woNx().lastAction == a && woNx().actionAt == request.time && woNx().updatedAt == request.time; }
   function woReleased(d) { return d.released == true; }
   function woIsRcpt(d) { return woMe() in d.toUids; }
+  function woTitleOk() { return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('title', '') in ['점장', '부점장', '매니저']; }
+  function woManager(d) { return isAdmin() || d.fromUid == woMe(); }
   // 받는 사람 1~10명, 중복 없음, 작성자 본인 제외, 이름표(toNames)는 받는 사람과 같은 열쇠
   function woValidRcpt(x) {
     return x.toUids is list && x.toUids.size() >= 1 && x.toUids.size() <= 10
@@ -85,10 +89,10 @@ match /workOrders/{id} {
       && r.result is string && r.result.size() <= 500;
   }
 
-  allow read: if isStaff() && (isAdmin() || (woIsRcpt(resource.data) && woReleased(resource.data)));
-  allow create: if isAdmin() && woCreate();
+  allow read: if isStaff() && (woManager(resource.data) || (woIsRcpt(resource.data) && woReleased(resource.data)));
+  allow create: if isStaff() && woTitleOk() && woCreate();
   allow update: if isStaff() && (
-    (isAdmin() && (woEdit() || woRelease() || woCancel() || woClose()))
+    (woManager(resource.data) && (woEdit() || woRelease() || woCancel() || woClose()))
     || woSeen() || woDone());
   allow delete: if false;
 
@@ -96,7 +100,7 @@ match /workOrders/{id} {
   match /logs/{lid} {
     function woParent() { return get(/databases/$(database)/documents/workOrders/$(id)).data; }
     function woParentAfter() { return getAfter(/databases/$(database)/documents/workOrders/$(id)).data; }
-    allow read: if isStaff() && (isAdmin() || (request.auth.uid in woParent().toUids && woParent().released == true));
+    allow read: if isStaff() && (isAdmin() || woParent().fromUid == request.auth.uid || (request.auth.uid in woParent().toUids && woParent().released == true));
     allow create: if isStaff()
       && request.resource.data.keys().hasOnly(['uid', 'name', 'action', 'note', 'at'])
       && request.resource.data.uid == request.auth.uid
