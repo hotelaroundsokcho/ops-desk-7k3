@@ -1,10 +1,11 @@
-/* 업무지시 모듈 — 통합운영콘솔 '업무지시' 탭 (2026-12-08)
+/* 도전업무 모듈 — 통합운영콘솔 '도전업무' 탭 (2026-12-08)
  * index.html 이 로그인 뒤 동적으로 불러온다. 이 파일이 없거나 오류여도 예약·문의·인계 기능은 그대로 동작해야 한다.
  * - import 문 없음: Firestore 함수는 start() 로 주입받는다(handover.js 와 같은 방식).
  * - 클릭 속성은 data-wo 만 쓴다(index.html 의 data-act, handover.js 의 data-ho 와 분리).
  * - 예약 건은 Firestore 규칙상 released == true 가 되기 전에는 받는 사람이 읽을 수 없다(화면에서 숨기는 것이 아님).
  *   공개는 호텔체크인API GAS(1분 트리거)가 하고, 점장 콘솔도 보조로 한다(releaseDue).
- * - 작성·수정·취소·종결은 점장(role admin)만. 받는 사람은 '확인' → '완료 보고' 만.
+ * - 작성·예약은 점장·부점장·매니저 모두(규칙이 직급 확인). 수정·취소·종결과 공개 전 열람은 쓴 사람 본인과 점장(role admin)만.
+ *   받는 사람은 '확인' → '완료 보고' 만. (2026-12-08 보스 요청으로 작성 권한 확대)
  * - 알림 메일·메신저 발송은 이번 범위가 아니다(콘솔 안 안내·배지만).
  */
 const MAX_RCPT = 10, PAST_LIMIT = 50, MAX_DAYS = 60;
@@ -34,6 +35,12 @@ export function kstDate(ymd, hm) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 /** 10분 단위 시각 목록 */
+/** 작성할 수 있는 직급 — 규칙의 woTitleOk() 와 같아야 한다 */
+export const TITLES = ['점장', '부점장', '매니저'];
+export const canWrite = me => !!me && TITLES.includes(me.title);
+/** 이 건을 관리(수정·취소·종결·공개)할 수 있나: 쓴 사람 본인 또는 점장 */
+export const manages = (w, me) => !!me && (me.role === 'admin' || w.fromUid === me.uid);
+
 export const SLOTS = Array.from({ length: 144 }, (_, i) => `${String(Math.floor(i / 6)).padStart(2, '0')}:${String(i % 6 * 10).padStart(2, '0')}`);
 
 /** 받는 사람 한 명의 상태: none(미확인) / seen(확인) / done(완료) */
@@ -45,7 +52,7 @@ export function phase(w) { return w.status === 'open' ? (w.released === true ? '
 /** 권한 — firestore-workorders-rules.txt 와 같은 판정이어야 한다. */
 export function can(act, w, me) {
   if (!w || !me || !me.uid) return false;
-  const gm = me.role === 'admin', p = phase(w), mine = (w.toUids || []).includes(me.uid);
+  const gm = manages(w, me), p = phase(w), mine = (w.toUids || []).includes(me.uid);
   switch (act) {
     case 'edit': return gm && p === 'scheduled';
     case 'cancel': return gm && (p === 'scheduled' || p === 'open');
@@ -58,12 +65,12 @@ export function can(act, w, me) {
 
 /** 작성 검사 — 규칙과 같은 한도. now 는 ms */
 export function validateForm(f, { now, staff, meUid }) {
-  if (!f.title.trim()) return '지시 제목을 적어 주세요.';
+  if (!f.title.trim()) return '도전업무 제목을 적어 주세요.';
   if (f.title.length > 80) return '제목은 80자까지입니다.';
   if (f.memo.length > 2000) return '내용은 2,000자까지입니다.';
   if (!f.toUids.length) return '받는 사람을 한 명 이상 골라 주세요.';
   if (f.toUids.length > MAX_RCPT) return `받는 사람은 ${MAX_RCPT}명까지입니다.`;
-  if (f.toUids.includes(meUid)) return '본인에게는 지시를 보낼 수 없습니다.';
+  if (f.toUids.includes(meUid)) return '본인에게는 도전업무를 보낼 수 없습니다.';
   if (f.toUids.some(id => !staff.some(s => s.id === id && s.active === true))) return '사용 중지된 직원이 들어 있습니다. 다시 골라 주세요.';
   if (f.due && !isYmd(f.due)) return '기한 날짜를 확인해 주세요.';
   if (f.scheduled) {
@@ -144,10 +151,10 @@ export function start(ctx) {
   const unsubs = [];
   const me = () => ctx.me();
   const gm = () => me()?.role === 'admin';
-  if (gm()) S.view = 'sent';
+  const src = { recv: [], own: [], recvOk: false, ownOk: false };   // 직원: 받은 건 + 내가 쓴 건 두 구독을 합친다
 
   const style = document.createElement('style'); style.id = 'wo-style'; style.textContent = WO_CSS; document.head.appendChild(style);
-  const dlg = document.createElement('dialog'); dlg.className = 'wo-dlg'; dlg.setAttribute('aria-label', '업무지시'); document.body.appendChild(dlg);
+  const dlg = document.createElement('dialog'); dlg.className = 'wo-dlg'; dlg.setAttribute('aria-label', '도전업무'); document.body.appendChild(dlg);
 
   const safeRefresh = () => { if (dead) return; try { ctx.refresh(); } catch (e) { console.error('[workorder] refresh', e); } };
   const fail = key => e => { console.error('[workorder]', key, e); S.errors[key] = e && e.code === 'permission-denied' ? 'denied' : 'error'; if (key === 'live') S.liveLoaded = true; if (key === 'staff') S.staffLoaded = true; safeRefresh(); };
@@ -159,22 +166,28 @@ export function start(ctx) {
 
   /* ───────── 조회 ─────────
    * 점장: 진행 중(status == open) 전체 — 예약 건 포함. 규칙상 점장은 모두 읽을 수 있다.
-   * 직원: 나에게 온 것 중 공개된 진행 건만. 규칙이 released == true 조건을 요구하므로 조건을 빼면 거부된다. */
+   * 부점장·매니저: ① 나에게 온 것 중 공개된 진행 건(규칙이 released == true 조건을 요구) + ② 내가 쓴 진행 건(fromUid == 나). */
   function subscribe() {
     const u = me(); if (!u) return;
     try {
       const C = fs.collection(db, 'workOrders');
-      const q = gm()
-        ? fs.query(C, fs.where('status', '==', 'open'))
-        : fs.query(C, fs.where('toUids', 'array-contains', u.uid), fs.where('released', '==', true), fs.where('status', '==', 'open'));
-      unsubs.push(fs.onSnapshot(q, snap => {
-        const next = byRelease(snap.docs.map(read));
+      const apply = () => {
+        if (!gm() && !(src.recvOk && src.ownOk)) return;
+        const byId = new Map();
+        (gm() ? src.recv : [...src.own, ...src.recv]).forEach(w => byId.set(w.id, w));
+        const next = byRelease([...byId.values()]);
         announce(next);
         next.forEach(w => { const old = S.live.find(x => x.id === w.id); if (!old || ms(old.updatedAt) !== ms(w.updatedAt)) { S.logs.delete(w.id); if (S.open.has(w.id)) loadLogs(w.id); } });
         if (S.live.some(o => !next.some(n => n.id === o.id))) { S.pastLoaded = false; if (S.view === 'past') loadPast(); }
         S.live = next; S.liveLoaded = true; delete S.errors.live; S.primed = true;
         releaseDue(); safeRefresh();
-      }, fail('live')));
+      };
+      if (gm()) {
+        unsubs.push(fs.onSnapshot(fs.query(C, fs.where('status', '==', 'open')), snap => { src.recv = snap.docs.map(read); apply(); }, fail('live')));
+      } else {
+        unsubs.push(fs.onSnapshot(fs.query(C, fs.where('toUids', 'array-contains', u.uid), fs.where('released', '==', true), fs.where('status', '==', 'open')), snap => { src.recv = snap.docs.map(read); src.recvOk = true; apply(); }, fail('live')));
+        unsubs.push(fs.onSnapshot(fs.query(C, fs.where('fromUid', '==', u.uid), fs.where('status', '==', 'open')), snap => { src.own = snap.docs.map(read); src.ownOk = true; apply(); }, fail('live')));
+      }
       unsubs.push(fs.onSnapshot(fs.collection(db, 'staff'), snap => {
         S.staff = snap.docs.map(d => ({ ...d.data(), id: d.id })); S.staffLoaded = true; delete S.errors.staff; safeRefresh();
       }, fail('staff')));
@@ -188,7 +201,7 @@ export function start(ctx) {
     for (const w of next) {
       if (S.mine.has(w.id)) continue;
       const old = S.live.find(x => x.id === w.id), toMe = (w.toUids || []).includes(u.uid);
-      if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 업무지시가 도착했습니다. 업무지시 탭에서 확인해 주세요.' : '새 업무지시가 도착했습니다. 업무지시 탭에서 확인해 주세요.', 7000); continue; }
+      if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 도전업무가 도착했습니다. 도전업무 탭에서 확인해 주세요.' : '새 도전업무가 도착했습니다. 도전업무 탭에서 확인해 주세요.', 7000); continue; }
       if (!old || w.fromUid !== u.uid) continue;
       for (const id of w.toUids || []) {
         if (rcptState(w, id) === 'done' && rcptState(old, id) !== 'done') toast(`${(w.toNames || {})[id] || '받는 사람'}님이 ‘${w.title}’ 완료를 보고했습니다.`, 6000);
@@ -196,16 +209,16 @@ export function start(ctx) {
     }
     for (const old of S.live) {
       if (next.some(n => n.id === old.id) || S.mine.has(old.id)) continue;
-      if ((old.toUids || []).includes(u.uid) && old.released === true) toast('받은 업무지시 1건이 끝났습니다(종결 또는 취소). 지난 건에서 볼 수 있습니다.', 6000);
+      if ((old.toUids || []).includes(u.uid) && old.released === true) toast('받은 도전업무 1건이 끝났습니다(종결 또는 취소). 지난 건에서 볼 수 있습니다.', 6000);
     }
   }
 
   /* 점장 콘솔의 보조 공개: 예약 시각이 지난 미공개 건. 규칙이 서버 시각으로 다시 확인하므로 화면 시계가 빨라도 일찍 공개되지 않는다.
    * 실패(시각 전·다른 콘솔이 먼저 공개)는 조용히 넘긴다. GAS 가 1분마다 같은 일을 한다. */
   function releaseDue() {
-    if (!gm() || dead) return;
+    const u = me(); if (!u || dead) return;
     const now = Date.now();
-    S.live.filter(w => w.status === 'open' && w.released === false && ms(w.releaseAt) && ms(w.releaseAt) <= now - 5000 && !S.releasing.has(w.id)).forEach(w => {
+    S.live.filter(w => manages(w, u) && w.status === 'open' && w.released === false && ms(w.releaseAt) && ms(w.releaseAt) <= now - 5000 && !S.releasing.has(w.id)).forEach(w => {
       S.releasing.add(w.id);
       fs.updateDoc(fs.doc(db, 'workOrders', w.id), { released: true, releasedAt: fs.serverTimestamp() })
         .catch(e => { if (e?.code !== 'permission-denied') console.error('[workorder] release', e); })
@@ -220,11 +233,13 @@ export function start(ctx) {
     try {
       const C = fs.collection(db, 'workOrders');
       // 점장: 끝난 건 전체(endedAt 이 있는 문서만 정렬됨). 직원: 나에게 공개됐다가 끝난 건.
-      const q = gm()
-        ? fs.query(C, fs.orderBy('endedAt', 'desc'), fs.limit(PAST_LIMIT))
-        : fs.query(C, fs.where('toUids', 'array-contains', u.uid), fs.where('released', '==', true), fs.where('status', 'in', ['closed', 'cancelled']));
-      const snap = await fs.getDocs(q);
-      S.past = snap.docs.map(read).sort((x, y) => ms(y.endedAt) - ms(x.endedAt)).slice(0, PAST_LIMIT); S.pastLoaded = true;
+      const qs = gm()
+        ? [fs.query(C, fs.orderBy('endedAt', 'desc'), fs.limit(PAST_LIMIT))]
+        : [fs.query(C, fs.where('toUids', 'array-contains', u.uid), fs.where('released', '==', true), fs.where('status', 'in', ['closed', 'cancelled'])),
+           fs.query(C, fs.where('fromUid', '==', u.uid), fs.where('status', 'in', ['closed', 'cancelled']))];
+      const snaps = await Promise.all(qs.map(q => fs.getDocs(q)));
+      const byId = new Map(); snaps.forEach(sn => sn.docs.forEach(d => byId.set(d.id, read(d))));
+      S.past = [...byId.values()].sort((x, y) => ms(y.endedAt) - ms(x.endedAt)).slice(0, PAST_LIMIT); S.pastLoaded = true;
     } catch (e) { fail('past')(e); }
     S.pastLoading = false; safeRefresh();
   }
@@ -274,7 +289,7 @@ export function start(ctx) {
       return commit(id, b => { b.update(ref(id), { [`rcpt.${u.uid}`]: { name: r.name, seenAt: r.seenAt, doneAt: fs.serverTimestamp(), result }, ...moved('done') }); addLog(b, id, 'done', result.slice(0, 80)); }, '완료를 보고했습니다.');
     }
     if (act === 'close') return commit(id, b => { b.update(ref(id), { status: 'closed', endedAt: fs.serverTimestamp(), closedByName: u.name, ...moved('close') }); addLog(b, id, 'close'); }, '종결했습니다. 지난 건에서 볼 수 있습니다.');
-    if (act === 'cancel') return commit(id, b => { b.update(ref(id), { status: 'cancelled', endedAt: fs.serverTimestamp(), closedByName: u.name, ...moved('cancel') }); addLog(b, id, 'cancel', phase(w) === 'scheduled' ? '공개 전 취소' : ''); }, phase(w) === 'scheduled' ? '예약을 취소했습니다. 받는 사람에게는 보이지 않습니다.' : '업무지시를 취소했습니다.');
+    if (act === 'cancel') return commit(id, b => { b.update(ref(id), { status: 'cancelled', endedAt: fs.serverTimestamp(), closedByName: u.name, ...moved('cancel') }); addLog(b, id, 'cancel', phase(w) === 'scheduled' ? '공개 전 취소' : ''); }, phase(w) === 'scheduled' ? '예약을 취소했습니다. 받는 사람에게는 보이지 않습니다.' : '도전업무를 취소했습니다.');
     return false;
   }
 
@@ -295,7 +310,7 @@ export function start(ctx) {
   function openForm(w) {
     const u = me();
     if (!S.staffLoaded || S.errors.staff) { toast('직원 목록을 불러오지 못해 작성할 수 없습니다. 새로고침해 주세요.', 5000); return; }
-    if (!S.staff.some(s => s.id !== u.uid && s.active === true)) { toast('지시를 받을 직원이 없습니다.'); return; }
+    if (!S.staff.some(s => s.id !== u.uid && s.active === true)) { toast('도전업무를 받을 직원이 없습니다.'); return; }
     const slot = w ? { date: fDay.format(toDate(w.releaseAt) || new Date()), time: fClock.format(toDate(w.releaseAt) || new Date()) } : defaultSlot();
     form = w
       ? { id: w.id, mode: 'edit', title: str(w.title), memo: str(w.memo), due: str(w.due), urgent: w.urgent === true, toUids: [...(w.toUids || [])], scheduled: true, date: slot.date, time: SLOTS.includes(slot.time) ? slot.time : '09:00', warned: '', updatedAt: ms(w.updatedAt) }
@@ -314,7 +329,7 @@ export function start(ctx) {
   function drawForm() {
     const u = me(), edit = form.mode === 'edit';
     const people = S.staff.filter(s => s.id !== u.uid && (s.active === true || form.toUids.includes(s.id))).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko'));
-    openDlg(`<h2 id="wo-h">${edit ? '예약한 업무지시 고치기' : '새 업무지시'}</h2><p class="wo-hint">${edit ? '공개되기 전까지만 고칠 수 있습니다.' : '받는 사람만 볼 수 있습니다. 예약하면 그 시각까지는 받는 사람에게도 보이지 않습니다.'}</p>
+    openDlg(`<h2 id="wo-h">${edit ? '예약한 도전업무 고치기' : '새 도전업무'}</h2><p class="wo-hint">${edit ? '공개되기 전까지만 고칠 수 있습니다.' : '받는 사람과 점장만 볼 수 있습니다. 예약하면 그 시각까지는 받는 사람에게도 보이지 않습니다.'}</p>
       <div class="wo-f"><label for="wo-ttl-in">무엇을 해야 하나요?</label><input class="wo-in" id="wo-ttl-in" maxlength="80" value="${esc(form.title)}" placeholder="예: 1701호 욕실 실리콘 재시공 업체 일정 잡기"></div>
       <div class="wo-f"><label for="wo-memo">자세한 내용 (선택)</label><textarea class="wo-in" id="wo-memo" maxlength="2000">${esc(form.memo)}</textarea></div>
       <fieldset class="wo-f"><legend class="wo-lab">받는 사람 (최대 ${MAX_RCPT}명)</legend><div class="wo-picks">${people.map(s => `<label class="wo-pick"><input type="checkbox" name="wo-to" value="${esc(s.id)}"${form.toUids.includes(s.id) ? ' checked' : ''}>${esc(s.name)}${s.title ? ' · ' + esc(s.title) : ''}${s.active === true ? '' : ' (사용 중지)'}</label>`).join('')}</div></fieldset>
@@ -334,7 +349,7 @@ export function start(ctx) {
     const f = form, u = me(), now = Date.now();
     if (f.mode === 'edit') {
       const cur = S.live.find(w => w.id === f.id);
-      if (!cur || phase(cur) !== 'scheduled') { closeDlg(); toast('이미 공개됐거나 취소된 지시입니다. 공개된 뒤에는 고칠 수 없습니다.', 6000); safeRefresh(); return; }
+      if (!cur || phase(cur) !== 'scheduled') { closeDlg(); toast('이미 공개됐거나 취소된 도전업무입니다. 공개된 뒤에는 고칠 수 없습니다.', 6000); safeRefresh(); return; }
     }
     const problem = validateForm(f, { now, staff: S.staff, meUid: u.uid });
     if (problem) { setErr(problem); return; }
@@ -357,7 +372,7 @@ export function start(ctx) {
         addLog(b, f.id, 'send', (f.scheduled ? `예약 ${whenLong(at)} · ` : '') + names);
       }, f.scheduled ? `예약했습니다. ${whenLong(at)}에 ${names}님에게 보입니다.` : `${names}님에게 보냈습니다.`);
     }
-    if (ok) { S.view = 'sent'; S.open.add(f.id); loadLogs(f.id); closeDlg(); safeRefresh(); }
+    if (ok) { S.view = f.scheduled ? 'sched' : 'sent'; S.open.add(f.id); loadLogs(f.id); closeDlg(); safeRefresh(); }
     else if (form) setErr('저장하지 못했습니다. 입력한 내용은 그대로 있습니다. 예약 시각이 이미 지났다면 시각을 바꿔 주세요.');
   }
 
@@ -367,7 +382,7 @@ export function start(ctx) {
     if (S.view === 'past') return S.past;
     if (S.view === 'in') return S.live.filter(w => (w.toUids || []).includes(u.uid) && w.released === true);
     if (S.view === 'sched') return S.live.filter(w => phase(w) === 'scheduled').sort((x, y) => ms(x.releaseAt) - ms(y.releaseAt));
-    return S.live.filter(w => phase(w) === 'open');   // sent: 점장 — 공개된 진행 건 전체
+    return S.live.filter(w => phase(w) === 'open' && (gm() || w.fromUid === u.uid));   // sent: 점장=공개된 진행 건 전체, 그 외=내가 보낸 건
   }
   const dueLate = w => phase(w) === 'open' && isYmd(w.due) && w.due < today() && (w.toUids || []).some(id => rcptState(w, id) !== 'done');
   function dotHtml(w, id) {
@@ -415,8 +430,8 @@ export function start(ctx) {
       }
       if (can('edit', w, u)) a.push(btn('edit', '고치기', 'ghost'));
       if (can('close', w, u)) a.push(btn('close', '확인하고 종결'));
-      if (can('cancel', w, u)) { const asking = S.ask === 'x' + w.id; a.push(btn('cancel', asking ? '한 번 더 누르면 취소합니다' : (p === 'scheduled' ? '예약 취소' : '지시 취소'), asking ? 'danger' : 'ghost')); }
-      if (p === 'open' && u.role === 'admin' && (w.toUids || []).some(id => rcptState(w, id) !== 'done')) a.push('<p class="wo-hint">모두 완료하지 않아도 종결할 수 있습니다.</p>');
+      if (can('cancel', w, u)) { const asking = S.ask === 'x' + w.id; a.push(btn('cancel', asking ? '한 번 더 누르면 취소합니다' : (p === 'scheduled' ? '예약 취소' : '도전업무 취소'), asking ? 'danger' : 'ghost')); }
+      if (p === 'open' && manages(w, u) && (w.toUids || []).some(id => rcptState(w, id) !== 'done')) a.push('<p class="wo-hint">모두 완료하지 않아도 종결할 수 있습니다.</p>');
       const rows = p === 'scheduled' ? '' : `<ul class="wo-rl">${(w.toUids || []).map(id => { const r = (w.rcpt || {})[id]; return `<li>${dotHtml(w, id)}<span><b>${esc((w.toNames || {})[id] || '?')}</b> · ${STLABEL[rcptState(w, id)]}</span>${r ? `<span class="wo-when">확인 ${esc(stamp(r.seenAt))}${r.doneAt ? ` · 완료 ${esc(stamp(r.doneAt))}` : ''}</span>` : ''}${r && r.result ? `<span class="wo-res">결과: ${esc(r.result)}</span>` : ''}</li>`; }).join('')}</ul>`;
       const lg = S.logs.get(w.id);
       const logHtml = !lg ? '' : `<div class="wo-log"><span class="wo-lab">기록</span>${lg.loading ? '<p class="wo-hint">불러오는 중입니다.</p>' : lg.error ? '<p class="wo-hint">기록을 불러오지 못했습니다. 카드를 닫았다가 다시 열어 주세요.</p>' : !lg.rows.length ? '<p class="wo-hint">기록이 없습니다.</p>' : `<ol>${[...lg.rows].reverse().map(r => `<li>${esc(stamp(r.at))} ${esc(r.name)} ${esc(LOG_LABEL[r.action] || r.action)}${r.note ? ': ' + esc(r.note) : ''}</li>`).join('')}</ol>`}</div>`;
@@ -428,25 +443,26 @@ export function start(ctx) {
   }
   function html() {
     const u = me(); if (!u) return '';
-    if (S.errors.live) return `<div class="empty"><b>업무지시를 불러오지 못했습니다</b>${S.errors.live === 'denied' ? '이 기능의 권한 설정이 아직 없습니다. 점장에게 알려 주세요.' : '새로고침해 주세요.'} 예약·문의 화면은 그대로 쓸 수 있습니다.</div>`;
-    if (!S.liveLoaded) return '<div class="empty"><b>업무지시를 불러오는 중입니다</b></div>';
-    const admin = u.role === 'admin';
+    if (S.errors.live) return `<div class="empty"><b>도전업무를 불러오지 못했습니다</b>${S.errors.live === 'denied' ? '이 기능의 권한 설정이 아직 없습니다. 점장에게 알려 주세요.' : '새로고침해 주세요.'} 예약·문의 화면은 그대로 쓸 수 있습니다.</div>`;
+    if (!S.liveLoaded) return '<div class="empty"><b>도전업무를 불러오는 중입니다</b></div>';
+    const admin = u.role === 'admin', writer = canWrite(u);
     const nSched = S.live.filter(w => phase(w) === 'scheduled').length;
-    const views = admin ? [['sent', '진행 중'], ['sched', `예약${nSched ? ' ' + nSched : ''}`], ['in', '나에게 온 지시'], ['past', '지난 건']] : [['in', '받은 지시'], ['past', '지난 건']];
+    const views = [['in', '나에게 온 업무'], ['sent', admin ? '진행 중' : '내가 보낸 업무'], ['sched', `예약${nSched ? ' ' + nSched : ''}`], ['past', '지난 건']];
+    if (!S.viewSet) { S.viewSet = true; S.view = admin ? 'sent' : 'in'; }
     if (!views.some(([k]) => k === S.view)) S.view = views[0][0];
     const empty = {
-      in: ['받은 업무지시가 없습니다', '점장이 지시를 보내면 여기에 나타납니다.'],
-      sent: ['진행 중인 업무지시가 없습니다', '‘새 업무지시’로 직원에게 일을 맡길 수 있습니다.'],
-      sched: ['예약한 지시가 없습니다', '‘새 업무지시’에서 ‘예약’을 고르면 정한 시각에 보냅니다.'],
-      past: ['지난 건이 없습니다', '종결하거나 취소한 지시가 여기에 모입니다.']
+      in: ['받은 도전업무가 없습니다', '누군가 도전업무를 보내면 여기에 나타납니다.'],
+      sent: ['진행 중인 도전업무가 없습니다', '‘새 도전업무’로 직원에게 일을 맡길 수 있습니다.'],
+      sched: ['예약한 도전업무가 없습니다', '‘새 도전업무’에서 ‘예약’을 고르면 정한 시각에 보냅니다.'],
+      past: ['지난 건이 없습니다', '종결하거나 취소한 도전업무가 여기에 모입니다.']
     }[S.view];
     const rows = visible();
     let listHtml;
     if (S.view === 'past' && S.pastLoading) listHtml = '<div class="empty"><b>지난 건을 불러오는 중입니다</b></div>';
     else if (S.view === 'past' && S.errors.past) listHtml = '<div class="empty"><b>지난 건을 불러오지 못했습니다</b>‘지난 건’을 다시 눌러 주세요.</div>';
     else listHtml = rows.length ? rows.map(cardHtml).join('') : `<div class="empty"><b>${empty[0]}</b>${empty[1]}</div>`;
-    return `<div class="wo-tools"><div class="seg" role="group" aria-label="목록 고르기">${views.map(([k, l]) => `<button type="button" data-wo="view" data-k="${k}" data-fk="v-${k}" aria-pressed="${S.view === k}">${l}</button>`).join('')}</div>${admin ? '<button type="button" class="wo-b" data-wo="new" data-fk="new">+ 새 업무지시</button>' : ''}</div>
-      ${S.errors.staff && admin ? '<p class="wo-note bad">직원 목록을 불러오지 못해 새 지시를 만들 수 없습니다.</p>' : ''}${listHtml}`;
+    return `<div class="wo-tools"><div class="seg" role="group" aria-label="목록 고르기">${views.map(([k, l]) => `<button type="button" data-wo="view" data-k="${k}" data-fk="v-${k}" aria-pressed="${S.view === k}">${l}</button>`).join('')}</div>${writer ? '<button type="button" class="wo-b" data-wo="new" data-fk="new">+ 새 도전업무</button>' : ''}</div>
+      ${S.errors.staff && writer ? '<p class="wo-note bad">직원 목록을 불러오지 못해 새 도전업무를 만들 수 없습니다.</p>' : ''}${listHtml}`;
   }
   function render(el) {
     target = el;
@@ -473,7 +489,7 @@ export function start(ctx) {
       else if (act === 'close-result') { S.resultFor = null; safeRefresh(); }
       else if (act === 'done') { if (await run('done', w, S.resultText)) { S.resultFor = null; S.resultText = ''; safeRefresh(); } }
       else if (act === 'cancel') { if (S.ask === 'x' + w.id) { S.ask = null; await run('cancel', w); } else { S.ask = 'x' + w.id; safeRefresh(); } }
-      else if (act === 'new') openForm(null);
+      else if (act === 'new') { if (canWrite(me())) openForm(null); else toast('점장·부점장·매니저만 도전업무를 보낼 수 있습니다.'); }
       else if (act === 'edit') { if (can('edit', w, me())) openForm(w); }
       else if (act === 'f-send') await submitForm();
       else if (act === 'dlg-close') closeDlg();
@@ -507,12 +523,12 @@ export function start(ctx) {
       const out = [], go = '<button data-act="tab" data-tab="wo">보기</button>';
       const mine = S.live.filter(w => w.released === true && (w.toUids || []).includes(u.uid));
       const urg = mine.filter(w => w.urgent && rcptState(w, u.uid) === 'none').length;
-      if (urg) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>확인하지 않은 긴급 업무지시 ${urg}건</b></div>${go}</div>`);
-      const late = (u.role === 'admin' ? S.live : mine).filter(w => dueLate(w) && (u.role === 'admin' || rcptState(w, u.uid) !== 'done')).length;
-      if (late) out.push(`<div class="banner b-warn"><div class="grow"><b>기한이 지난 업무지시 ${late}건</b></div>${go}</div>`);
-      if (u.role === 'admin') {
-        const stuck = S.live.filter(w => phase(w) === 'scheduled' && ms(w.releaseAt) < Date.now() - 180000).length;
-        if (stuck) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>예약 시각이 3분 넘게 지났는데 공개되지 않은 업무지시 ${stuck}건</b> — 받는 사람에게 아직 안 보입니다. 새로고침해도 그대로면 알려 주세요.</div>${go}</div>`);
+      if (urg) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>확인하지 않은 긴급 도전업무 ${urg}건</b></div>${go}</div>`);
+      const late = S.live.filter(w => dueLate(w) && (manages(w, u) || ((w.toUids || []).includes(u.uid) && rcptState(w, u.uid) !== 'done'))).length;
+      if (late) out.push(`<div class="banner b-warn"><div class="grow"><b>기한이 지난 도전업무 ${late}건</b></div>${go}</div>`);
+      {
+        const stuck = S.live.filter(w => manages(w, u) && phase(w) === 'scheduled' && ms(w.releaseAt) < Date.now() - 180000).length;
+        if (stuck) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>예약 시각이 3분 넘게 지났는데 공개되지 않은 도전업무 ${stuck}건</b> — 받는 사람에게 아직 안 보입니다. 새로고침해도 그대로면 알려 주세요.</div>${go}</div>`);
       }
       return out;
     },
