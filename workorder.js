@@ -121,6 +121,7 @@ dialog.wo-dlg{width:min(580px,calc(100% - 24px));max-height:calc(100% - 24px);pa
 .wo-f{display:grid;gap:5px;margin-top:13px;min-width:0;border:0;padding:0}.wo-f label,.wo-lab{font-size:13px;font-weight:700;color:var(--ink2)}
 .wo-in{width:100%;min-width:0;min-height:44px;padding:9px 13px;border-radius:13px;border:1px solid var(--line);background:var(--surface2);font:inherit;color:var(--ink)}
 textarea.wo-in{min-height:90px;resize:vertical}.wo-in[disabled]{opacity:.6}
+.wo-off .wo-in{opacity:.4;cursor:not-allowed}.wo-off label{opacity:.45}
 .wo-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 10px}
 .wo-picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 .wo-pick{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px 0 11px;border-radius:999px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);font-size:14px;cursor:pointer}
@@ -326,6 +327,15 @@ export function start(ctx) {
     form.scheduled = dlg.querySelector('input[name="wo-when"]:checked')?.value === 'later';
     form.date = val('wo-date'); form.time = val('wo-time');
   }
+  // '지금 보내기'면 날짜·시각을 흐리게 + 입력 불가(disabled: 탭 이동에서도 빠짐). 값은 지우지 않아 예약으로 돌아오면 그대로 쓴다.
+  // 저장 때는 scheduled 가 false 면 날짜·시각을 아예 쓰지 않는다(save 의 when 참고) → 남아 있는 값이 섞이지 않는다.
+  function slotHint(later) { return later ? '정한 시각부터 1~2분 안에 보입니다.' : '지금 보내기는 보내는 즉시 보입니다. 날짜·시각은 예약을 고르면 정할 수 있습니다.'; }
+  function setSlot(later) {
+    const box = dlg.querySelector('#wo-slot'); if (!box) return;
+    box.classList.toggle('wo-off', !later);
+    box.querySelectorAll('input,select').forEach(x => { x.disabled = !later; });
+    const h = dlg.querySelector('#wo-slot-hint'); if (h) h.textContent = slotHint(later);
+  }
   function drawForm() {
     const u = me(), edit = form.mode === 'edit';
     const people = S.staff.filter(s => s.id !== u.uid && (s.active === true || form.toUids.includes(s.id))).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko'));
@@ -337,8 +347,8 @@ export function start(ctx) {
       <fieldset class="wo-f"><legend class="wo-lab">언제 보일까요?</legend>
         <label class="wo-ck"><input type="radio" name="wo-when" value="now"${form.scheduled ? '' : ' checked'}>지금 보내기</label>
         <label class="wo-ck"><input type="radio" name="wo-when" value="later"${form.scheduled ? ' checked' : ''}>예약 — 정한 시각에 받는 사람에게 보입니다 (한국 시간)</label>
-        <div class="wo-two" id="wo-slot"${form.scheduled ? '' : ' hidden'}><div class="wo-f"><label for="wo-date">날짜</label><input class="wo-in" type="date" id="wo-date" value="${esc(form.date)}" min="${today()}"></div><div class="wo-f"><label for="wo-time">시각 (10분 단위)</label><select class="wo-in" id="wo-time">${SLOTS.map(t => `<option${t === form.time ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div>
-        <p class="wo-hint" id="wo-slot-hint"${form.scheduled ? '' : ' hidden'}>정한 시각부터 1~2분 안에 보입니다.</p>
+        <div class="wo-two${form.scheduled ? '' : ' wo-off'}" id="wo-slot" aria-describedby="wo-slot-hint"><div class="wo-f"><label for="wo-date">날짜</label><input class="wo-in" type="date" id="wo-date" value="${esc(form.date)}" min="${today()}"${form.scheduled ? '' : ' disabled'}></div><div class="wo-f"><label for="wo-time">시각 (10분 단위)</label><select class="wo-in" id="wo-time"${form.scheduled ? '' : ' disabled'}>${SLOTS.map(t => `<option${t === form.time ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div>
+        <p class="wo-hint" id="wo-slot-hint">${slotHint(form.scheduled)}</p>
       </fieldset>
       <p class="wo-err" role="alert"></p>
       <div class="wo-actions"><button type="button" class="wo-b" data-wo="f-send" id="wo-send">${form.scheduled ? '예약하기' : '보내기'}</button><button type="button" class="wo-b ghost" data-wo="dlg-close">닫기</button></div>`);
@@ -499,7 +509,7 @@ export function start(ctx) {
     if (e.target.matches?.('[data-wo-result]')) S.resultText = e.target.value;
     if (form && e.target.name === 'wo-when') {
       const later = e.target.value === 'later';
-      dlg.querySelector('#wo-slot').hidden = !later; dlg.querySelector('#wo-slot-hint').hidden = !later;
+      setSlot(later);
       dlg.querySelector('#wo-send').textContent = later ? '예약하기' : '보내기';
     }
   }
