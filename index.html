@@ -173,6 +173,12 @@ button.pill{border:0;cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sh-s)}
 .field{min-height:46px;padding:0 15px;border-radius:14px;border:1px solid transparent;background:var(--surface);box-shadow:var(--sh-s);color:var(--ink)}
 .field::placeholder{color:var(--ink3)}
+.dt-nav{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.dt-nav .field{min-height:40px}
+.dt-nav .mini-btn:disabled{opacity:.4}
+.dt-sum{margin:0 0 10px;font-size:13px;color:var(--ink2)}
+.dt-sum b{color:var(--ink);font-size:14.5px}
+.dt-day{margin:8px 2px 0;font-size:13px;font-weight:700;color:var(--ink2)}
 .field:focus{outline:2px solid var(--sea);outline-offset:1px}
 select.field{appearance:none;-webkit-appearance:none;padding-right:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238A9AA3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:16px}
 .search{position:relative;flex:1;min-width:180px}
@@ -430,7 +436,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, writeBatch, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, writeBatch, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ───────── 설정 (README 3번에서 Firebase 값으로 교체) ───────── */
 const FIREBASE_CONFIG = { apiKey: 'AIzaSyBq8Bl5dxD2P_0PJhRfJ7w4mPLpJI8Wo8Q', authDomain: 'hotel-around-rsv.firebaseapp.com', projectId: 'hotel-around-rsv', appId: '1:937935595319:web:6f48d003c308b98f521cb2' };
@@ -474,7 +480,7 @@ const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
   pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
-  filter: { scope: 'pending', channel: '', q: '' }, open: null, history: {}, busy: new Set(),
+  filter: { scope: 'pending', channel: '', q: '' }, byDate: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0, show: 200 }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
 };
@@ -568,7 +574,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -915,17 +921,19 @@ function renderChrome() {
   $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 도전업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
-function channels() { return [...new Set([...state.list, ...state.pending].map(r => r.channel).filter(Boolean))].sort(); }
+function channels() { return [...new Set([...state.list, ...state.pending, ...(state.filter.scope === 'date' ? state.byDate.rows || [] : [])].map(r => r.channel).filter(Boolean))].sort(); }
+const channelOpts = () => { const f = state.filter, L = channels(); if (f.channel && !L.includes(f.channel)) L.push(f.channel); return `<option value="">모든 채널</option>${L.map(c => `<option ${f.channel === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}`; };
 function renderPane() {
   const p = $('#pane'); if (!p) return;
   if (state.tab === 'rsv') {
     const f = state.filter;
     p.innerHTML = `${goLinksHtml()}<div class="tools">
-      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영</button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button></div>
-      <select class="field" id="fch" aria-label="채널"><option value="">모든 채널</option>${channels().map(c => `<option ${f.channel === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <div class="search grow"><span class="ico" aria-hidden="true">${I.search}</span><input class="field" id="fq" type="search" placeholder="접수번호 · 고객명 · 채널예약번호" value="${esc(f.q)}" aria-label="검색"></div></div><div class="list" id="listBox"></div>`;
+      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영</button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button><button data-act="scope" data-v="date" aria-pressed="${f.scope === 'date'}">날짜별</button></div>
+      <select class="field" id="fch" aria-label="채널">${channelOpts()}</select>
+      <div class="search grow"><span class="ico" aria-hidden="true">${I.search}</span><input class="field" id="fq" type="search" placeholder="접수번호 · 고객명 · 채널예약번호" value="${esc(f.q)}" aria-label="검색"></div></div>${f.scope === 'date' ? dateToolsHtml() : ''}<div class="list" id="listBox"></div>`;
     $('#fch').onchange = e => { f.channel = e.target.value; renderList(); };
     $('#fq').oninput = e => { f.q = e.target.value; renderList(); };
+    if (f.scope === 'date') { bindDateTools(); ensureByDate(); }
     renderList();
   } else if (state.tab === 'stat') renderStat();
   else if (state.tab === 'inq') renderInq();
@@ -967,9 +975,109 @@ function detailHtml(r) {
     <ul class="hist" id="hist-${esc(r.id)}">${state.history[r.id] || '<li>이력을 불러오는 중…</li>'}</ul>
     ${r.gmailUrl ? `<a class="linkbtn" href="${esc(r.gmailUrl)}" target="_blank" rel="noopener noreferrer">원문 메일 열기</a>` : ''}</div>`;
 }
+/* ───────── 날짜별 보기: 체크인일/접수일 × 일/월/연 ─────────
+   - 고른 기간을 한 번 조회한다(단일 필드 범위 조회라 복합 색인 불필요). 실시간 목록에 있는 건은 최신 값으로 덮어 보여 준다.
+   - 최대 DATE_MAX건. 넘으면 잘렸다는 사실을 화면에 알린다. */
+const DATE_MAX = 3000, DATE_PAGE = 200;
+const DATE_BASIS = { checkIn: '체크인일', receiptDate: '접수일' };
+function resetByDate() { const d = state.byDate; d.seq++; d.rows = null; d.key = ''; d.error = false; d.cut = false; d.show = DATE_PAGE; state.filter.scope = 'pending'; }
+const dateYears = () => { const y = +kstYmd().slice(0, 4); return [y - 1, y, y + 1]; };
+const validDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && dateYears().includes(+v.slice(0, 4)) && ymdAdd(v, 0) === v;
+function dateRange() {
+  const d = state.byDate; if (!validDay(d.day)) d.day = kstYmd();
+  const y = d.day.slice(0, 4), m = d.day.slice(0, 7);
+  if (d.unit === 'day') return { from: d.day, to: ymdAdd(d.day, 1), label: `${y}년 ${+d.day.slice(5, 7)}월 ${+d.day.slice(8)}일(${DOW[new Date(d.day + 'T12:00:00').getDay()]})` };
+  if (d.unit === 'month') return { from: `${m}-01`, to: nextMonth(m), label: `${y}년 ${+m.slice(5)}월` };
+  return { from: `${y}-01-01`, to: `${+y + 1}-01-01`, label: `${y}년` };
+}
+function stepDate(n) {
+  const d = state.byDate; dateRange();
+  let [y, m] = d.day.split('-').map(Number), next;
+  if (d.unit === 'day') next = ymdAdd(d.day, n);
+  else {
+    if (d.unit === 'month') { m += n; if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; } } else y += n;
+    const last = new Date(y, m, 0).getDate();
+    next = `${y}-${pad(m)}-${pad(Math.min(+d.day.slice(8), last))}`;
+  }
+  if (!validDay(next)) return toast('조회할 수 있는 기간을 벗어났습니다.');
+  d.day = next; renderPane();
+}
+function dateToolsHtml() {
+  const d = state.byDate; dateRange();
+  const y = +d.day.slice(0, 4), m = +d.day.slice(5, 7), years = dateYears();
+  const segBtn = (key, v, l) => `<button data-dt="${key}" data-v="${v}" aria-pressed="${d[key] === v}">${l}</button>`;
+  const ySel = `<select class="field" id="dt-y" aria-label="연도">${years.map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${v}년</option>`).join('')}</select>`;
+  const mSel = `<select class="field" id="dt-m" aria-label="월">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === m ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select>`;
+  const pick = d.unit === 'day' ? `<input class="field" type="date" id="dt-d" value="${d.day}" min="${years[0]}-01-01" max="${years[2]}-12-31" aria-label="날짜">` : d.unit === 'month' ? ySel + mSel : ySel;
+  const unit = { day: '날', month: '달', year: '해' }[d.unit];
+  return `<div class="tools">
+    <div class="seg" role="group" aria-label="날짜 기준">${segBtn('basis', 'checkIn', '체크인일')}${segBtn('basis', 'receiptDate', '접수일')}</div>
+    <div class="seg" role="group" aria-label="조회 단위">${segBtn('unit', 'day', '일')}${segBtn('unit', 'month', '월')}${segBtn('unit', 'year', '연')}</div>
+    <div class="dt-nav"><button class="mini-btn" data-dt="step" data-v="-1" aria-label="이전 ${unit}">‹</button>${pick}<button class="mini-btn" data-dt="step" data-v="1" aria-label="다음 ${unit}">›</button>
+      <button class="mini-btn" data-dt="today">오늘</button><button class="mini-btn" data-dt="reload">다시 불러오기</button></div></div>`;
+}
+function bindDateTools() {
+  const p = $('#pane'), d = state.byDate;
+  p.querySelectorAll('[data-dt]').forEach(b => { b.onclick = () => {
+    const k = b.dataset.dt, v = b.dataset.v;
+    if (k === 'basis' || k === 'unit') { d[k] = v; renderPane(); }
+    else if (k === 'step') stepDate(+v);
+    else if (k === 'today') { d.day = kstYmd(); renderPane(); }
+    else if (k === 'reload') { loadByDate(); }
+  }; });
+  const di = $('#dt-d', p);
+  // 날짜 칸은 다시 그리지 않는다. 연도를 타이핑하는 중간값(0002년 등)은 무시한다.
+  if (di) di.onchange = () => { if (!validDay(di.value)) return; d.day = di.value; ensureByDate(); renderList(); };
+  const ys = $('#dt-y', p), ms_ = $('#dt-m', p);
+  const pickYm = () => { const y = ys.value, m = ms_ ? pad(+ms_.value) : d.day.slice(5, 7); d.day = `${y}-${m}-01`; ensureByDate(); renderList(); };
+  if (ys) ys.onchange = pickYm;
+  if (ms_) ms_.onchange = pickYm;
+}
+const dateKey = () => { const r = dateRange(); return `${state.byDate.basis}|${r.from}|${r.to}`; };
+function ensureByDate() { const d = state.byDate; if (d.key !== dateKey() || d.error) loadByDate(); }
+async function loadByDate() {
+  const d = state.byDate, r = dateRange(), field = d.basis, seq = ++d.seq;
+  d.key = dateKey(); d.rows = null; d.error = false; d.cut = false; d.show = DATE_PAGE; renderList();
+  try {
+    const snap = await getDocs(query(collection(db, 'reservations'), where(field, '>=', r.from), where(field, '<', r.to), orderBy(field, 'asc'), limit(DATE_MAX + 1)));
+    if (seq !== d.seq) return;   // 그 사이 다른 기간을 골랐거나 로그아웃했으면 버린다
+    d.cut = snap.docs.length > DATE_MAX;
+    d.rows = snap.docs.slice(0, DATE_MAX).map(x => ({ id: x.id, ...x.data() }));
+  } catch (e) {
+    if (seq !== d.seq) return;
+    console.error('[byDate]', e); d.error = true;
+  }
+  const sel = $('#fch'); if (sel && state.filter.scope === 'date') sel.innerHTML = channelOpts();
+  renderList();
+}
+function renderByDate(box) {
+  const d = state.byDate, f = state.filter, q = f.q.trim().toLowerCase(), r = dateRange(), field = d.basis;
+  const P = state.pending.length;
+  const alertP = P ? `<p class="dt-sum"><button class="mini-btn" data-act="scope" data-v="pending">PMS 미반영 ${P}건 보기</button></p>` : '';
+  if (d.error) { box.innerHTML = `${alertP}<div class="empty"><b>이 기간의 예약을 불러오지 못했습니다</b>네트워크를 확인하고 "다시 불러오기"를 눌러 주세요.</div>`; return; }
+  if (!d.rows || d.key !== dateKey()) { box.innerHTML = `${alertP}<div class="empty"><b>불러오는 중입니다</b>${esc(r.label)} 예약을 가져오고 있습니다.</div>`; return; }
+  const inRange = x => x[field] >= r.from && x[field] < r.to;
+  const map = new Map(d.rows.map(x => [x.id, x]));
+  [...state.list, ...state.pending].forEach(x => { if (map.has(x.id) || inRange(x)) map.set(x.id, x); });
+  let rows = [...map.values()].filter(inRange).sort((a, b) => String(a[field]).localeCompare(String(b[field])) || String(a.id).localeCompare(String(b.id)));
+  if (f.channel) rows = rows.filter(x => x.channel === f.channel);
+  if (q) rows = rows.filter(x => [x.id, x.guestName, x.channelResNo, x.resNo].some(v => String(v || '').toLowerCase().includes(q)));
+  const canc = rows.filter(x => x.status === 'CANCELLED').length, need = rows.filter(x => x.pmsChecked === false).length;
+  const sum = `<p class="dt-sum" role="status"><b>${esc(r.label)} · ${DATE_BASIS[field]} 기준 ${rows.length}건</b><br>유효 ${rows.length - canc} · 취소 ${canc} · 미반영 ${need}${f.channel || q ? ' (채널·검색 조건 적용)' : ''}${d.cut ? ` · <b>${DATE_MAX}건까지만 불러와 일부가 빠졌습니다. 월 단위로 좁혀 주세요.</b>` : ''}</p>`;
+  if (!rows.length) { box.innerHTML = `${alertP}${sum}<div class="empty"><b>조건에 맞는 예약이 없습니다</b>다른 날짜를 고르거나 검색어·채널을 바꿔 보세요.</div>`; return; }
+  let last = '', html = '';
+  rows.slice(0, d.show).forEach(x => {
+    if (d.unit !== 'day' && x[field] !== last) { last = x[field]; html += `<h3 class="dt-day">${esc(fmtD(last))} ${DATE_BASIS[field].replace('일', '')} · ${rows.filter(y => y[field] === last).length}건</h3>`; }
+    html += rowHtml(x);
+  });
+  const more = rows.length > d.show ? `<button class="mini-btn" id="dt-more">${rows.length - d.show}건 더 보기</button>` : '';
+  box.innerHTML = alertP + sum + html + more;
+  const mb = $('#dt-more', box); if (mb) mb.onclick = () => { d.show += DATE_PAGE; renderList(); };
+}
 function renderList() {
   const box = $('#listBox'); if (!box) return;
   const f = state.filter, q = f.q.trim().toLowerCase();
+  if (f.scope === 'date') return renderByDate(box);
   let rows = f.scope === 'pending' ? [...state.pending].sort((a, b) => ms(a.lastEventAt) - ms(b.lastEventAt)) : state.list;
   if (f.channel) rows = rows.filter(r => r.channel === f.channel);
   if (q) rows = rows.filter(r => [r.id, r.guestName, r.channelResNo, r.resNo].some(v => String(v || '').toLowerCase().includes(q)));
@@ -992,7 +1100,19 @@ async function loadHistory(no) {
 
 /* ───────── 체크 처리 ───────── */
 async function toggleCheck(no) {
-  const r = [...state.pending, ...state.list].find(x => x.id === no); if (!r || state.busy.has(no)) return;
+  const live = [...state.pending, ...state.list].find(x => x.id === no), old = (state.byDate.rows || []).find(x => x.id === no);
+  let r = live || old; if (!r || state.busy.has(no)) return;
+  if (!live) {   // 날짜별로 불러온 예전 값만 있으면, 저장 전에 최신 값을 다시 읽는다(다른 담당자의 확인을 덮어쓰지 않게)
+    const shown = r.pmsChecked;
+    state.busy.add(no); renderList();
+    try { const s = await getDoc(doc(db, 'reservations', no)); r = s.exists() ? { id: s.id, ...s.data() } : null; }
+    catch { r = null; }
+    state.busy.delete(no);
+    if (!r) { renderList(); return toast('최신 상태를 확인하지 못했습니다. 네트워크를 확인해 주세요.'); }
+    Object.assign(old, r);
+    if (r.pmsChecked !== shown) { renderList(); return toast('다른 담당자가 이미 상태를 바꿨습니다. 최신 상태로 고쳤습니다.'); }
+    renderList();
+  }
   const want = r.pmsChecked === false, u = state.staff;
   if (!want) {
     if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
@@ -1003,7 +1123,7 @@ async function toggleCheck(no) {
   b.update(ref, want ? { pmsChecked: true, pmsCheckedBy: u.uid, pmsCheckedByName: u.name, pmsCheckedAt: serverTimestamp() }
     : { pmsChecked: false, pmsCheckedBy: null, pmsCheckedByName: null, pmsCheckedAt: null });
   b.set(doc(collection(ref, 'checks')), { uid: u.uid, name: u.name, action: want ? 'check' : 'uncheck', at: serverTimestamp(), eventTs: r.lastEventAt || null });
-  try { await b.commit(); toast(want ? 'PMS 반영 확인을 기록했습니다.' : '확인을 해제했습니다.'); delete state.history[no]; if (state.open === no) loadHistory(no); }
+  try { await b.commit(); const o = (state.byDate.rows || []).find(x => x.id === no); if (o) Object.assign(o, want ? { pmsChecked: true, pmsCheckedBy: u.uid, pmsCheckedByName: u.name, pmsCheckedAt: new Date() } : { pmsChecked: false, pmsCheckedBy: null, pmsCheckedByName: null, pmsCheckedAt: null }); toast(want ? 'PMS 반영 확인을 기록했습니다.' : '확인을 해제했습니다.'); delete state.history[no]; if (state.open === no) loadHistory(no); }
   catch (e) { toast(e.code === 'permission-denied' ? '이미 다른 담당자가 처리했거나 권한이 없습니다. 목록을 새로 확인하세요.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.'); }
   finally { state.busy.delete(no); renderList(); }
 }
@@ -1767,8 +1887,8 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
-  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'guest') { guestShowToday(); markGuestSeen(); } renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
-  else if (a === 'scope') { state.filter.scope = d.v; renderPane(); }
+  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (d.tab === 'guest') { guestShowToday(); markGuestSeen(); } renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
+  else if (a === 'scope') { state.filter.scope = d.v; if (d.v === 'date') state.byDate.key = ''; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }
   else if (a === 'test') { state.menu = false; renderChrome(); ensureAudio(); chime('new'); setTimeout(() => chime('urgent'), 1200); sweep(); }
