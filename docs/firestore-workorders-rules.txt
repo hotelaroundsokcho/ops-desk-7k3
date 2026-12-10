@@ -52,6 +52,17 @@ match /workOrders/{id} {
           || (woNx().scheduled == true && woNx().releaseAt > request.time && woNx().releaseAt < request.time + duration.value(60, 'd')
               && woNx().released == false && woNx().releasedAt == null));
   }
+  // 보낸 뒤 수정(2026-12-10): 진행 중인 건의 제목·내용·기한·긴급만. 받는 사람·확인 기록은 못 바꾼다.
+  // 고치기 전 내용(versions/{rev})을 같은 저장 묶음에 만들지 않으면 거부한다. 내용 일치는 versions 규칙이 확인한다.
+  function woRevise() {
+    return woMoved('edit') && woOld().status == 'open' && woReleased(woOld())
+      && woChangedOnly(['title', 'memo', 'due', 'urgent', 'rev', 'editedAt', 'editedByName', 'lastAction', 'actionAt', 'updatedAt'])
+      && woNx().diff(woOld()).affectedKeys().hasAny(['title', 'memo', 'due', 'urgent'])
+      && woValidContent(woNx())
+      && woNx().rev == woOld().get('rev', 0) + 1
+      && woNx().editedAt == request.time && woNx().editedByName == myName()
+      && existsAfter(/databases/$(database)/documents/workOrders/$(id)/versions/$(string(woNx().rev)));
+  }
   // 예약 공개(점장 콘솔 보조 경로): 서버 시각이 예약 시각을 지난 뒤에만, 공개 표시만 바꾼다. 기록은 남기지 않는다(GAS 와 같은 동작).
   function woRelease() {
     return woOld().status == 'open' && woOld().released == false && request.time >= woOld().releaseAt
@@ -92,9 +103,31 @@ match /workOrders/{id} {
   allow read: if isStaff() && (woManager(resource.data) || (woIsRcpt(resource.data) && woReleased(resource.data)));
   allow create: if isStaff() && woTitleOk() && woCreate();
   allow update: if isStaff() && (
-    (woManager(resource.data) && (woEdit() || woRelease() || woCancel() || woClose()))
+    (woManager(resource.data) && (woEdit() || woRevise() || woRelease() || woCancel() || woClose()))
     || woSeen() || woDone());
   allow delete: if false;
+
+  // 수정 전 내용: 보낸 뒤 수정과 같은 저장 묶음에서만 추가, 저장돼 있던 값 그대로, 수정·삭제 불가
+  match /versions/{vid} {
+    function wvOld() { return get(/databases/$(database)/documents/workOrders/$(id)).data; }
+    function wvNew() { return getAfter(/databases/$(database)/documents/workOrders/$(id)).data; }
+    allow read: if isStaff() && (isAdmin() || wvOld().fromUid == request.auth.uid || (request.auth.uid in wvOld().toUids && wvOld().released == true));
+    allow create: if isStaff()
+      && request.resource.data.keys().hasOnly(['rev', 'title', 'memo', 'due', 'urgent', 'uid', 'name', 'at'])
+      && request.resource.data.keys().hasAll(['rev', 'title', 'memo', 'due', 'urgent', 'uid', 'name', 'at'])
+      && request.resource.data.rev == wvOld().get('rev', 0) + 1
+      && vid == string(request.resource.data.rev)
+      && wvNew().rev == request.resource.data.rev
+      && wvNew().updatedAt == request.time && wvNew().lastAction == 'edit'
+      && request.resource.data.title == wvOld().title
+      && request.resource.data.memo == wvOld().memo
+      && request.resource.data.due == wvOld().due
+      && request.resource.data.urgent == wvOld().urgent
+      && request.resource.data.uid == request.auth.uid
+      && request.resource.data.name == myName()
+      && request.resource.data.at == request.time;
+    allow update, delete: if false;
+  }
 
   // 감사 기록: 본문 변경과 같은 저장 묶음에서만 추가, 수정·삭제 불가
   match /logs/{lid} {

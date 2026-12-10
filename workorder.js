@@ -6,6 +6,9 @@
  *   공개는 호텔체크인API GAS(1분 트리거)가 하고, 점장 콘솔도 보조로 한다(releaseDue).
  * - 작성·예약은 점장·부점장·매니저 모두(규칙이 직급 확인). 수정·취소·종결과 공개 전 열람은 쓴 사람 본인과 점장(role admin)만.
  *   받는 사람은 '확인' → '완료 보고' 만. (2026-12-08 보스 요청으로 작성 권한 확대)
+ * - 보낸 뒤 수정(2026-12-10 보스 요청): 쓴 사람·점장이 진행 중인 건의 제목·내용·기한·긴급을 고친다(받는 사람은 못 바꿈).
+ *   고치기 전 내용은 workOrders/{id}/versions/{rev} 에 남고 지울 수 없다(규칙이 같은 저장 묶음을 강제).
+ *   받는 사람의 확인·완료 표시는 그대로 두고, 수정 전에 누른 것이면 '수정 전'이라고 표시한다.
  * - 알림 메일·메신저 발송은 이번 범위가 아니다(콘솔 안 안내·배지만).
  */
 const MAX_RCPT = 10, PAST_LIMIT = 50, MAX_DAYS = 60;
@@ -46,6 +49,34 @@ export const SLOTS = Array.from({ length: 144 }, (_, i) => `${String(Math.floor(
 /** 받는 사람 한 명의 상태: none(미확인) / seen(확인) / done(완료) */
 export function rcptState(w, uid) { const r = (w.rcpt || {})[uid]; return !r ? 'none' : r.doneAt ? 'done' : 'seen'; }
 
+/** 몇 번 고쳤는지 */
+export const revOf = w => Number.isInteger(w?.rev) && w.rev > 0 ? w.rev : 0;
+/** 받는 사람의 확인·완료가 마지막 수정보다 먼저였나 */
+export function beforeEdit(w, uid) {
+  const r = (w.rcpt || {})[uid], at = ms(w.editedAt);
+  if (!r || !at) return false;
+  const t = ms(r.doneAt || r.seenAt);
+  return !!t && t < at;
+}
+/** 보낸 뒤 수정 검사 — 기한은 바꿨을 때만 지난 날짜를 막는다(이미 기한이 지난 건의 내용 수정은 허용) */
+export function validateRevise(f, old) {
+  if (!f.title.trim()) return '도전업무 제목을 적어 주세요.';
+  if (f.title.length > 80) return '제목은 80자까지입니다.';
+  if (f.memo.length > 2000) return '내용은 2,000자까지입니다.';
+  if (f.due && !isYmd(f.due)) return '기한 날짜를 확인해 주세요.';
+  if (f.due && f.due !== old.due && f.due < today()) return '새 기한이 이미 지난 날짜입니다. 날짜를 확인해 주세요.';
+  if (!changedFields(f, old).length) return '바뀐 내용이 없습니다.';
+  return '';
+}
+export function changedFields(f, old) {
+  const out = [];
+  if (f.title.trim() !== old.title) out.push('제목');
+  if (f.memo.trim() !== old.memo) out.push('내용');
+  if (f.due !== old.due) out.push('기한');
+  if (f.urgent !== old.urgent) out.push('긴급');
+  return out;
+}
+
 /** 화면 상태 — scheduled(공개 전) / open(진행) / closed / cancelled */
 export function phase(w) { return w.status === 'open' ? (w.released === true ? 'open' : 'scheduled') : w.status; }
 
@@ -55,6 +86,7 @@ export function can(act, w, me) {
   const gm = manages(w, me), p = phase(w), mine = (w.toUids || []).includes(me.uid);
   switch (act) {
     case 'edit': return gm && p === 'scheduled';
+    case 'revise': return gm && p === 'open';
     case 'cancel': return gm && (p === 'scheduled' || p === 'open');
     case 'close': return gm && p === 'open';
     case 'seen': return mine && p === 'open' && rcptState(w, me.uid) === 'none';
@@ -110,6 +142,10 @@ const WO_CSS = `
 .wo-body{border-top:1px solid var(--line);padding:6px 18px 18px}
 .wo-note{margin:12px 0 0;padding:11px 14px;border-radius:14px;background:var(--surface2);font-size:14px;white-space:pre-wrap}
 .wo-note.bad{background:var(--rust-t);color:var(--rust-ink)}.wo-note.warn{background:var(--amber-t);color:var(--amber-ink)}
+.wo-old{margin:8px 0 0;padding:0;list-style:none}
+.wo-old li{margin-top:8px;padding:11px 14px;border-radius:14px;border:1.5px dashed var(--line);font-size:13.5px;color:var(--ink2);white-space:pre-wrap}
+.wo-old b{display:block;color:var(--ink);font-size:14px;margin:2px 0}
+.wo-edited{color:var(--amber-ink);font-weight:700}
 .wo-rl{list-style:none;margin:10px 0 0;padding:0}
 .wo-rl li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
 .wo-rl .wo-dot{margin-top:4px}.wo-res{grid-column:2;font-size:13.5px;color:var(--glass-ink);white-space:pre-wrap}.wo-when{grid-column:2;font-size:12.5px;color:var(--ink2)}
@@ -145,7 +181,7 @@ export function start(ctx) {
   const { db, fs, toast } = ctx;
   const S = {
     live: [], past: [], staff: [], liveLoaded: false, staffLoaded: false, pastLoaded: false, pastLoading: false,
-    errors: {}, view: 'in', open: new Set(), logs: new Map(), ask: null, busy: false, primed: false, mine: new Set(),
+    errors: {}, view: 'in', open: new Set(), logs: new Map(), vers: new Map(), oldOpen: new Set(), ask: null, busy: false, primed: false, mine: new Set(),
     resultFor: null, resultText: '', fresh: null, releasing: new Set()
   };
   let form = null, dead = false, target = null, opener = null;
@@ -178,7 +214,8 @@ export function start(ctx) {
         (gm() ? src.recv : [...src.own, ...src.recv]).forEach(w => byId.set(w.id, w));
         const next = byRelease([...byId.values()]);
         announce(next);
-        next.forEach(w => { const old = S.live.find(x => x.id === w.id); if (!old || ms(old.updatedAt) !== ms(w.updatedAt)) { S.logs.delete(w.id); if (S.open.has(w.id)) loadLogs(w.id); } });
+        next.forEach(w => { const old = S.live.find(x => x.id === w.id); if (!old || ms(old.updatedAt) !== ms(w.updatedAt)) { S.logs.delete(w.id); if (S.open.has(w.id)) loadLogs(w.id); }
+          if (old && revOf(old) !== revOf(w)) { S.vers.delete(w.id); if (S.oldOpen.has(w.id)) loadVersions(w.id); } });
         if (S.live.some(o => !next.some(n => n.id === o.id))) { S.pastLoaded = false; if (S.view === 'past') loadPast(); }
         S.live = next; S.liveLoaded = true; delete S.errors.live; S.primed = true;
         releaseDue(); safeRefresh();
@@ -203,6 +240,7 @@ export function start(ctx) {
       if (S.mine.has(w.id)) continue;
       const old = S.live.find(x => x.id === w.id), toMe = (w.toUids || []).includes(u.uid);
       if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 도전업무가 도착했습니다. 도전업무 탭에서 확인해 주세요.' : '새 도전업무가 도착했습니다. 도전업무 탭에서 확인해 주세요.', 7000); continue; }
+      if (toMe && old && revOf(w) > revOf(old)) toast(`‘${w.title}’ 도전업무 내용이 수정됐습니다. 다시 확인해 주세요.`, 8000);
       if (!old || w.fromUid !== u.uid) continue;
       for (const id of w.toUids || []) {
         if (rcptState(w, id) === 'done' && rcptState(old, id) !== 'done') toast(`${(w.toNames || {})[id] || '받는 사람'}님이 ‘${w.title}’ 완료를 보고했습니다.`, 6000);
@@ -250,6 +288,14 @@ export function start(ctx) {
       const snap = await fs.getDocs(fs.query(fs.collection(db, 'workOrders', id, 'logs'), fs.orderBy('at', 'desc'), fs.limit(40)));
       S.logs.set(id, { loading: false, rows: snap.docs.map(read) });
     } catch (e) { console.error('[workorder] logs', e); S.logs.set(id, { loading: false, rows: [], error: true }); }
+    safeRefresh();
+  }
+  async function loadVersions(id) {
+    S.vers.set(id, { loading: true, rows: [] });
+    try {
+      const snap = await fs.getDocs(fs.query(fs.collection(db, 'workOrders', id, 'versions'), fs.orderBy('rev', 'desc'), fs.limit(30)));
+      S.vers.set(id, { loading: false, rows: snap.docs.map(read) });
+    } catch (e) { console.error('[workorder] versions', e); S.vers.set(id, { loading: false, rows: [], error: true }); }
     safeRefresh();
   }
   const find = id => S.live.find(w => w.id === id) || S.past.find(w => w.id === id);
@@ -308,6 +354,37 @@ export function start(ctx) {
   function defaultSlot() {   // 기본 예약: 내일 09:00
     const d = new Date(Date.now() + 864e5); return { date: fDay.format(d), time: '09:00' };
   }
+  /* 보낸 뒤 수정: 받는 사람·보내는 시각은 바꾸지 않는다 */
+  function openRevise(w) {
+    const old = { title: str(w.title), memo: str(w.memo), due: str(w.due), urgent: w.urgent === true };
+    form = { id: w.id, mode: 'revise', ...old, old, rev: revOf(w), warned: '' };
+    openDlg(`<h2 id="wo-h">도전업무 고치기</h2><p class="wo-hint">고치기 전 내용은 기록에 남고 지울 수 없습니다. 받는 사람은 그대로입니다.</p>
+      <div class="wo-f"><label for="wo-ttl-in">무엇을 해야 하나요?</label><input class="wo-in" id="wo-ttl-in" maxlength="80" value="${esc(form.title)}"></div>
+      <div class="wo-f"><label for="wo-memo">자세한 내용 (선택)</label><textarea class="wo-in" id="wo-memo" maxlength="2000" rows="6">${esc(form.memo)}</textarea></div>
+      <div class="wo-two"><div class="wo-f"><label for="wo-due">기한 (선택)</label><input class="wo-in" type="date" id="wo-due" value="${esc(form.due)}"></div><div class="wo-f"><span class="wo-lab">중요도</span><label class="wo-ck"><input type="checkbox" id="wo-urgent"${form.urgent ? ' checked' : ''}>긴급으로 표시</label></div></div>
+      <p class="wo-err" role="alert"></p>
+      <div class="wo-actions"><button type="button" class="wo-b" data-wo="f-send" id="wo-send">고친 내용 저장</button><button type="button" class="wo-b ghost" data-wo="dlg-close">닫기</button></div>`);
+    dlg.querySelector('#wo-memo')?.focus();
+  }
+  async function submitRevise() {
+    const f = form, u = me();
+    f.title = val('wo-ttl-in'); f.memo = val('wo-memo'); f.due = val('wo-due'); f.urgent = !!dlg.querySelector('#wo-urgent')?.checked;
+    const cur = S.live.find(w => w.id === f.id);
+    if (!cur || !can('revise', cur, u)) { setErr('종결·취소됐거나 권한이 바뀌어 저장할 수 없습니다. 적은 내용을 복사해 둔 뒤 닫아 주세요.'); return; }
+    if (revOf(cur) !== f.rev) { setErr('그 사이 다른 사람이 먼저 고쳤습니다. 적은 내용을 복사해 둔 뒤 닫고 다시 ‘고치기’를 눌러 주세요.'); return; }
+    const problem = validateRevise(f, f.old);
+    if (problem) { setErr(problem); return; }
+    const words = f.title + '\n' + f.memo;
+    if (f.warned !== words && SENSITIVE.test(words)) { f.warned = words; setErr('연락처나 비밀번호로 보이는 내용이 있습니다. 저장하면 지울 수 없는 기록에 남습니다. 그대로 두려면 한 번 더 눌러 주세요.'); return; }
+    const rev = f.rev + 1, what = changedFields(f, f.old).join(', ');
+    const ok = await commit(f.id, b => {
+      b.set(fs.doc(db, 'workOrders', f.id, 'versions', String(rev)), { rev, ...f.old, uid: u.uid, name: u.name, at: fs.serverTimestamp() });
+      b.update(ref(f.id), { title: f.title.trim(), memo: f.memo.trim(), due: f.due, urgent: f.urgent, rev, editedAt: fs.serverTimestamp(), editedByName: u.name, ...moved('edit') });
+      addLog(b, f.id, 'edit', `${what} 수정`);
+    }, '고쳤습니다. 이전 내용은 ‘수정 전 내용’에 남았습니다.');
+    if (ok) { S.vers.delete(f.id); if (S.oldOpen.has(f.id)) loadVersions(f.id); closeDlg(); safeRefresh(); }
+    else if (form) setErr('저장하지 못했습니다. 적은 내용은 그대로 있습니다. 계속 안 되면 점장에게 알려 주세요.');
+  }
   function openForm(w) {
     const u = me();
     if (!S.staffLoaded || S.errors.staff) { toast('직원 목록을 불러오지 못해 작성할 수 없습니다. 새로고침해 주세요.', 5000); return; }
@@ -355,6 +432,7 @@ export function start(ctx) {
   }
   async function submitForm() {
     if (!form || S.busy) return;
+    if (form.mode === 'revise') return submitRevise();
     readForm();
     const f = form, u = me(), now = Date.now();
     if (f.mode === 'edit') {
@@ -422,6 +500,7 @@ export function start(ctx) {
       else out.push('<span class="wo-pill sea">진행 중</span>');
     } else out.push(`<span class="wo-pill${p === 'closed' ? ' ok' : ''}">${p === 'closed' ? '종결' : '취소'}</span>`);
     if (w.urgent) out.push('<span class="wo-pill bad">긴급</span>');
+    if (revOf(w)) out.push(`<span class="wo-pill warn">수정됨 ${esc(stamp(w.editedAt))}</span>`);
     if (isYmd(w.due)) out.push(dueLate(w) ? `<span class="wo-pill bad">기한 지남 ${md(w.due)}</span>` : `<span class="wo-pill${w.due === today() && p === 'open' ? ' warn' : ''}">기한 ${md(w.due)}(${wd(w.due)})${w.due === today() && p === 'open' ? ' 오늘' : ''}</span>`);
     out.push(`<span>${esc(w.fromName || '')} · ${esc(stamp(w.released === true ? (w.releasedAt || w.releaseAt) : w.createdAt))}${w.released === true ? '' : ' 작성'}</span>`);
     return out.join('');
@@ -439,14 +518,22 @@ export function start(ctx) {
           : btn('open-result', '완료 보고'));
       }
       if (can('edit', w, u)) a.push(btn('edit', '고치기', 'ghost'));
+      if (can('revise', w, u)) a.push(btn('revise', '고치기', 'ghost'));
       if (can('close', w, u)) a.push(btn('close', '확인하고 종결'));
       if (can('cancel', w, u)) { const asking = S.ask === 'x' + w.id; a.push(btn('cancel', asking ? '한 번 더 누르면 취소합니다' : (p === 'scheduled' ? '예약 취소' : '도전업무 취소'), asking ? 'danger' : 'ghost')); }
       if (p === 'open' && manages(w, u) && (w.toUids || []).some(id => rcptState(w, id) !== 'done')) a.push('<p class="wo-hint">모두 완료하지 않아도 종결할 수 있습니다.</p>');
-      const rows = p === 'scheduled' ? '' : `<ul class="wo-rl">${(w.toUids || []).map(id => { const r = (w.rcpt || {})[id]; return `<li>${dotHtml(w, id)}<span><b>${esc((w.toNames || {})[id] || '?')}</b> · ${STLABEL[rcptState(w, id)]}</span>${r ? `<span class="wo-when">확인 ${esc(stamp(r.seenAt))}${r.doneAt ? ` · 완료 ${esc(stamp(r.doneAt))}` : ''}</span>` : ''}${r && r.result ? `<span class="wo-res">결과: ${esc(r.result)}</span>` : ''}</li>`; }).join('')}</ul>`;
+      const rows = p === 'scheduled' ? '' : `<ul class="wo-rl">${(w.toUids || []).map(id => { const r = (w.rcpt || {})[id]; return `<li>${dotHtml(w, id)}<span><b>${esc((w.toNames || {})[id] || '?')}</b> · ${STLABEL[rcptState(w, id)]}${beforeEdit(w, id) ? ' <span class="wo-edited">(수정 전 내용 기준)</span>' : ''}</span>${r ? `<span class="wo-when">확인 ${esc(stamp(r.seenAt))}${r.doneAt ? ` · 완료 ${esc(stamp(r.doneAt))}` : ''}</span>` : ''}${r && r.result ? `<span class="wo-res">결과: ${esc(r.result)}</span>` : ''}</li>`; }).join('')}</ul>`;
       const lg = S.logs.get(w.id);
       const logHtml = !lg ? '' : `<div class="wo-log"><span class="wo-lab">기록</span>${lg.loading ? '<p class="wo-hint">불러오는 중입니다.</p>' : lg.error ? '<p class="wo-hint">기록을 불러오지 못했습니다. 카드를 닫았다가 다시 열어 주세요.</p>' : !lg.rows.length ? '<p class="wo-hint">기록이 없습니다.</p>' : `<ol>${[...lg.rows].reverse().map(r => `<li>${esc(stamp(r.at))} ${esc(r.name)} ${esc(LOG_LABEL[r.action] || r.action)}${r.note ? ': ' + esc(r.note) : ''}</li>`).join('')}</ol>`}</div>`;
       const sealNote = p === 'scheduled' ? `<div class="wo-note warn">${esc(whenLong(w.releaseAt))}까지는 받는 사람에게 보이지 않습니다. 그 전까지 고치거나 취소할 수 있습니다.</div>` : '';
-      body = `<div class="wo-body">${sealNote}${w.memo ? `<div class="wo-note">${esc(w.memo)}</div>` : ''}${rows}${a.length ? `<div class="wo-actions">${a.join('')}</div>` : ''}${logHtml}</div>`;
+      let oldHtml = '';
+      if (revOf(w)) {
+        const shown = S.oldOpen.has(w.id), v = S.vers.get(w.id);
+        const list = !shown ? '' : !v || v.loading ? '<p class="wo-hint">불러오는 중입니다.</p>' : v.error ? '<p class="wo-hint">수정 전 내용을 불러오지 못했습니다. 접었다가 다시 눌러 주세요.</p>'
+          : `<ul class="wo-old">${v.rows.map(r => `<li>${esc(stamp(r.at))} ${esc(r.name)}님이 고치기 전<b>${esc(r.title)}</b>${r.memo ? esc(r.memo) : '(내용 없음)'}\n기한 ${r.due ? esc(md(r.due)) : '없음'}${r.urgent ? ' · 긴급' : ''}</li>`).join('')}</ul>`;
+        oldHtml = `<div class="wo-actions"><button type="button" class="wo-b ghost small" data-wo="old" data-id="${esc(w.id)}" data-fk="old-${esc(w.id)}" aria-expanded="${shown}">${shown ? '수정 전 내용 접기' : `수정 전 내용 보기 (${revOf(w)})`}</button></div>${list}`;
+      }
+      body = `<div class="wo-body">${sealNote}${w.memo ? `<div class="wo-note">${esc(w.memo)}</div>` : ''}${oldHtml}${rows}${a.length ? `<div class="wo-actions">${a.join('')}</div>` : ''}${logHtml}</div>`;
     }
     return `<article class="wo-card${p === 'scheduled' ? ' sealed' : ''}${w.urgent ? ' urgent' : ''}"><button type="button" class="wo-head" data-wo="toggle" data-id="${esc(w.id)}" data-fk="t-${esc(w.id)}" aria-expanded="${open}"><span class="wo-ttl">${esc(w.title)}</span>
       <span class="wo-meta">${pillsHtml(w)}</span>${whoHtml(w)}</button>${body}</article>`;
@@ -501,6 +588,8 @@ export function start(ctx) {
       else if (act === 'cancel') { if (S.ask === 'x' + w.id) { S.ask = null; await run('cancel', w); } else { S.ask = 'x' + w.id; safeRefresh(); } }
       else if (act === 'new') { if (canWrite(me())) openForm(null); else toast('점장·부점장·매니저만 도전업무를 보낼 수 있습니다.'); }
       else if (act === 'edit') { if (can('edit', w, me())) openForm(w); }
+      else if (act === 'revise') { if (can('revise', w, me())) openRevise(w); }
+      else if (act === 'old') { if (S.oldOpen.has(w.id)) S.oldOpen.delete(w.id); else { S.oldOpen.add(w.id); loadVersions(w.id); } safeRefresh(); }
       else if (act === 'f-send') await submitForm();
       else if (act === 'dlg-close') closeDlg();
     } catch (err) { console.error('[workorder] click', err); S.busy = false; toast('처리하지 못했습니다. 새로고침해 주세요.'); }
@@ -549,7 +638,7 @@ export function start(ctx) {
       document.removeEventListener('click', onClick); document.removeEventListener('input', onInput); document.removeEventListener('change', onInput);
       dlg.removeEventListener('close', onClose); dlg.removeEventListener('cancel', onCancelKey);
       closeDlg(); dlg.remove(); style.remove(); if (target) target.innerHTML = ''; target = null;
-      S.live = []; S.past = []; S.staff = []; S.logs.clear(); S.open.clear(); S.resultText = '';
+      S.live = []; S.past = []; S.staff = []; S.logs.clear(); S.vers.clear(); S.oldOpen.clear(); S.open.clear(); S.resultText = '';
     }
   };
 }
