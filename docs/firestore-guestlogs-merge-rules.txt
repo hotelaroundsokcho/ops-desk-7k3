@@ -1,10 +1,5 @@
 // ───── 체크인·체크아웃 접수 (2026-12-11 '같은 예약 합치기' 추가) ─────
-// 게시된 match /guestLogs/{id} { ... } 블록 전체를 아래로 바꾼다. 다른 규칙은 건드리지 않는다.
-match /guestLogs/{id} { ... } 블록 전체를 아래 블록으로 바꾼다. 다른 규칙은 건드리지 않는다.
-// 담당자 확인(checked*) 규칙은 그대로이고, 객실 입력(rooms*) 규칙이 추가된다.
-// 2026-12-07 변경: 체크인 접수는 객실이 있어야 확인 가능(점장은 예외 허용), 확인된 접수는 객실을 전부 비울 수 없음.
-// roomsPending(시트 반영 대기)은 직원이 저장할 때 true 로만 쓸 수 있고, 반영 후 false 로 바꾸는 것은 GAS만 한다.
-// 시트 반영 상태(sheet*)는 호텔체크인API가 서비스 계정으로만 쓴다(규칙을 거치지 않음, 직원은 쓸 수 없음).
+// 게시된 guestLogs 블록 전체를 아래로 바꾼다. 다른 규칙은 건드리지 않는다.
 match /guestLogs/{id} {
   function nx() { return request.resource.data; }
   function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
