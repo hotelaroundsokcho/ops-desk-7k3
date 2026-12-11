@@ -7,7 +7,8 @@
  * 이 파일이 실패해도 예약·문의·체크인 화면에는 영향이 없어야 한다(index.html 이 따로 불러옴). */
 
 const LIVE_MAX = 300;   // 실시간 목록 상한. 날짜 필터는 이 목록 안에서 거른다(월 15건 안팎이라 1년 반치 이상).
-const STALE_MIN = 75;   // 30분 주기 기준, 운영시간 중 이 시간 넘게 수집 기록이 없으면 안내
+const DUE_H = 11;   // 매일 오전 9시대 1회 수집(2026-12-11, 이전 30분). 11시가 지났는데 오늘 수집 기록이 없으면 안내
+const kstDayStart = now => { const k = new Date(now + 9 * 3600e3); k.setUTCHours(0, 0, 0, 0); return k.getTime() - 9 * 3600e3; };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toMs = v => v && typeof v.toDate === 'function' ? v.toDate().getTime() : v instanceof Date ? v.getTime() : 0;
@@ -129,13 +130,10 @@ export function start(ctx) {
     const h = S.hb;
     if (!h) return '<p class="tx-note">계산서 수집이 아직 시작되지 않았습니다.</p>';
     const ok = toMs(h.lastOkAt), h0 = kstHour();
-    const active = h0 >= 8 && h0 < 21;
-    if (h.lastError && toMs(h.lastRunAt) >= ok) return `<p class="tx-note tx-warn">최근 계산서 수집에 실패했습니다(${esc(stamp(toMs(h.lastRunAt)))}). 잠시 뒤 자동으로 다시 시도합니다.</p>`;
-    // 밤사이(21~08시)는 수집하지 않으므로, 아침 8시 이후 경과 시간으로만 지연을 판단한다
-    const k = new Date(Date.now() + 9 * 3600e3); k.setUTCHours(8, 0, 0, 0);
-    const since = Math.max(ok, k.getTime() - 9 * 3600e3);
-    if (active && ok && Date.now() - since > STALE_MIN * 60000) return `<p class="tx-note tx-warn">계산서 수집이 ${STALE_MIN}분 넘게 멈춰 있습니다. 마지막 수집 ${esc(stamp(ok))}</p>`;
-    return `<p class="tx-note">마지막 수집 ${esc(stamp(ok))} · 오전 8시~오후 9시 사이 30분마다 새 계산서를 가져옵니다.</p>`;
+    if (h.lastError && toMs(h.lastRunAt) >= ok) return `<p class="tx-note tx-warn">최근 계산서 수집에 실패했습니다(${esc(stamp(toMs(h.lastRunAt)))}). 다음 수집은 내일 오전 9시대입니다. 급한 계산서가 있으면 점장에게 알려 주세요.</p>`;
+    // 하루 1회(오전 9시대) 수집: 11시가 지났는데 오늘 수집 기록이 없을 때만 안내한다
+    if (ok && h0 >= DUE_H && ok < kstDayStart(Date.now())) return `<p class="tx-note tx-warn">오늘 계산서 수집 기록이 없습니다. 마지막 수집 ${esc(stamp(ok))}</p>`;
+    return `<p class="tx-note">마지막 수집 ${esc(stamp(ok))} · 매일 오전 9시대에 한 번 새 계산서를 가져옵니다. 그 뒤에 온 계산서는 다음 날 아침에 보입니다.</p>`;
   }
 
   function card(r) {
@@ -270,13 +268,10 @@ export function start(ctx) {
     // 수집 상태 한 줄
     let col = { bad: false, text: '계산서 수집이 아직 시작되지 않았습니다' };
     if (h) {
-      const ok = toMs(h.lastOkAt), h0 = kstHour(), active = h0 >= 8 && h0 < 21;
-      const k = new Date(now + 9 * 3600e3); k.setUTCHours(8, 0, 0, 0);
-      const since = Math.max(ok, k.getTime() - 9 * 3600e3);
+      const ok = toMs(h.lastOkAt), h0 = kstHour();
       if (h.lastError && toMs(h.lastRunAt) >= ok) col = { bad: true, text: `계산서 수집 실패 · ${stamp(toMs(h.lastRunAt))}` };
-      else if (active && ok && now - since > STALE_MIN * 60000) col = { bad: true, text: `계산서 수집 ${STALE_MIN}분 넘게 멈춤` };
-      else if (!active) col = { bad: false, text: `야간 휴지 중 · 오전 8시 재개${ok ? ` · 마지막 ${stamp(ok)}` : ''}` };
-      else col = { bad: false, text: `계산서 수집 정상${ok ? ` · ${fClock.format(new Date(ok))} 확인` : ''}` };
+      else if (ok && h0 >= DUE_H && ok < kstDayStart(now)) col = { bad: true, text: '오늘 계산서 수집 기록 없음' };
+      else col = { bad: false, text: `하루 1회 수집(오전 9시대)${ok ? ` · 마지막 ${stamp(ok)}` : ''}` };
     }
     const pills = [];
     const td = today(), todays = S.rows.filter(r => recvDay(r) === td);

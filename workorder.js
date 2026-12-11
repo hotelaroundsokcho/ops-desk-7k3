@@ -3,7 +3,7 @@
  * - import 문 없음: Firestore 함수는 start() 로 주입받는다(handover.js 와 같은 방식).
  * - 클릭 속성은 data-wo 만 쓴다(index.html 의 data-act, handover.js 의 data-ho 와 분리).
  * - 예약 건은 Firestore 규칙상 released == true 가 되기 전에는 받는 사람이 읽을 수 없다(화면에서 숨기는 것이 아님).
- *   공개는 호텔체크인API GAS(1분 트리거)가 하고, 점장 콘솔도 보조로 한다(releaseDue).
+ *   공개는 호텔체크인API GAS(1시간 트리거, 2026-12-11 1분→1시간)가 하고, 점장 콘솔도 보조로 한다(releaseDue).
  * - 작성·예약은 점장·부점장·매니저 모두(규칙이 직급 확인). 수정·취소·종결과 공개 전 열람은 쓴 사람 본인과 점장(role admin)만.
  *   받는 사람은 '확인' → '완료 보고' 만. (2026-12-08 보스 요청으로 작성 권한 확대)
  * - 보낸 뒤 수정(2026-12-10 보스 요청): 쓴 사람·점장이 진행 중인 건의 제목·내용·기한·긴급을 고친다(받는 사람은 못 바꿈).
@@ -15,6 +15,7 @@ const MAX_RCPT = 10, PAST_LIMIT = 50, MAX_DAYS = 60;
 const LOG_LABEL = { send: '보냄', edit: '수정', seen: '확인', done: '완료 보고', close: '종결', cancel: '취소' };
 const SENSITIVE = /(01\d[- .]?\d{3,4}[- .]?\d{4})|비밀번호|비번|password/i;
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const LATE_MIN = 75;   // 공개 지연 경고 기준(분). GAS 가 1시간마다 공개하므로 60분 + 여유 15분 (2026-12-11, 이전 3분)
 
 const fDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
 const fClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -253,7 +254,7 @@ export function start(ctx) {
   }
 
   /* 점장 콘솔의 보조 공개: 예약 시각이 지난 미공개 건. 규칙이 서버 시각으로 다시 확인하므로 화면 시계가 빨라도 일찍 공개되지 않는다.
-   * 실패(시각 전·다른 콘솔이 먼저 공개)는 조용히 넘긴다. GAS 가 1분마다 같은 일을 한다. */
+   * 실패(시각 전·다른 콘솔이 먼저 공개)는 조용히 넘긴다. GAS 가 1시간마다 같은 일을 한다. */
   function releaseDue() {
     const u = me(); if (!u || dead) return;
     const now = Date.now();
@@ -406,7 +407,7 @@ export function start(ctx) {
   }
   // '지금 보내기'면 날짜·시각을 흐리게 + 입력 불가(disabled: 탭 이동에서도 빠짐). 값은 지우지 않아 예약으로 돌아오면 그대로 쓴다.
   // 저장 때는 scheduled 가 false 면 날짜·시각을 아예 쓰지 않는다(save 의 when 참고) → 남아 있는 값이 섞이지 않는다.
-  function slotHint(later) { return later ? '정한 시각부터 1~2분 안에 보입니다.' : '지금 보내기는 보내는 즉시 보입니다. 날짜·시각은 예약을 고르면 정할 수 있습니다.'; }
+  function slotHint(later) { return later ? '정한 시각부터 1시간 안에 보입니다. 바로 보여야 하면 지금 보내기를 고르세요.' : '지금 보내기는 보내는 즉시 보입니다. 날짜·시각은 예약을 고르면 정할 수 있습니다.'; }
   function setSlot(later) {
     const box = dlg.querySelector('#wo-slot'); if (!box) return;
     box.classList.toggle('wo-off', !later);
@@ -492,7 +493,7 @@ export function start(ctx) {
   function pillsHtml(w) {
     const p = phase(w), u = me(), out = [];
     if (p === 'scheduled') {
-      const late = ms(w.releaseAt) < Date.now() - 180000;
+      const late = ms(w.releaseAt) < Date.now() - LATE_MIN * 60000;
       out.push(`<span class="wo-pill ${late ? 'bad' : 'warn'}">${CLOCK}${late ? '공개 지연 · ' : ''}${esc(whenLong(w.releaseAt))} 공개</span>`);
     } else if (p === 'open') {
       const mine = (w.toUids || []).includes(u.uid);
@@ -626,8 +627,8 @@ export function start(ctx) {
       const late = S.live.filter(w => dueLate(w) && (manages(w, u) || ((w.toUids || []).includes(u.uid) && rcptState(w, u.uid) !== 'done'))).length;
       if (late) out.push(`<div class="banner b-warn"><div class="grow"><b>기한이 지난 도전업무 ${late}건</b></div>${go}</div>`);
       {
-        const stuck = S.live.filter(w => manages(w, u) && phase(w) === 'scheduled' && ms(w.releaseAt) < Date.now() - 180000).length;
-        if (stuck) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>예약 시각이 3분 넘게 지났는데 공개되지 않은 도전업무 ${stuck}건</b> — 받는 사람에게 아직 안 보입니다. 새로고침해도 그대로면 알려 주세요.</div>${go}</div>`);
+        const stuck = S.live.filter(w => manages(w, u) && phase(w) === 'scheduled' && ms(w.releaseAt) < Date.now() - LATE_MIN * 60000).length;
+        if (stuck) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>예약 시각이 ${LATE_MIN}분 넘게 지났는데 공개되지 않은 도전업무 ${stuck}건</b> — 받는 사람에게 아직 안 보입니다. 새로고침해도 그대로면 알려 주세요.</div>${go}</div>`);
       }
       return out;
     },
