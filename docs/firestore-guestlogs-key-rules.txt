@@ -1,6 +1,6 @@
 // ───── 체크인·체크아웃 접수 (2026-12-12 '객실키 발급 체크' 추가) ─────
 // 게시된 guestLogs 블록 전체를 아래로 바꾼다. 다른 규칙은 건드리지 않는다.
-// 12-12 변경 4곳: ① checkOk 해제 분기에 keyIssued 검사 ② roomsOk 에 keyIssued 검사 ③ mergeOk 에 keyIssued 검사 ④ keyOk() 추가 + allow update 에 keyOk() 추가
+// 12-12 변경 5곳: ① checkOk 해제 분기에 keyIssued 검사 ② roomsOk 에 keyIssued 검사 ③ mergeOk 에 keyIssued 검사 ④ keyOk() 함수 추가 ⑤ allow update 끝에 || keyOk() 추가
 match /guestLogs/{id} {
   function nx() { return request.resource.data; }
   function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
@@ -96,9 +96,9 @@ match /guestLogs/{id} {
       && mergeLogOk('separate', nx().notSame[nx().notSame.size() - 1]);
   }
 
-  // 객실키 발급(2026-12-12): 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만, 본인 명의·서버 시각으로 기록. 발급 당시 객실(keyRooms)을 복사해 둔다. 취소는 점장만.
+  // 객실키 발급(2026-12-12): 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만, 본인 명의·서버 시각으로 기록. 발급 당시 객실(keyRooms)을 복사해 둔다. 취소는 직원 누구나(2026-12-12 보스 결정), 취소자·시각을 남긴다.
   function keyOk() {
-    return changed().hasOnly(['keyIssued', 'keyIssuedBy', 'keyIssuedByName', 'keyIssuedAt', 'keyRooms'])
+    return changed().hasOnly(['keyIssued', 'keyIssuedBy', 'keyIssuedByName', 'keyIssuedAt', 'keyRooms', 'keyCancelBy', 'keyCancelByName', 'keyCancelAt'])
       && resource.data.get('kind', '') == 'checkin'
       && (
         ( resource.data.get('keyIssued', false) == false
@@ -109,10 +109,11 @@ match /guestLogs/{id} {
           && nx().keyIssuedByName == myName() && nx().keyIssuedAt == request.time
           && nx().keyRooms == resource.data.rooms )
         ||
-        ( isAdmin() && resource.data.get('keyIssued', false) == true
+        ( resource.data.get('keyIssued', false) == true
           && nx().keyIssued == false && nx().keyIssuedBy == null
           && nx().keyIssuedByName == null && nx().keyIssuedAt == null
-          && nx().keyRooms == [] )
+          && nx().keyRooms == []
+          && nx().keyCancelBy == request.auth.uid && nx().keyCancelByName == myName() && nx().keyCancelAt == request.time )
       );
   }
 
