@@ -2083,13 +2083,21 @@ function keyRows() {
 }
 const keyBusyPick = () => ['kt-d', 'kt-y', 'kt-m'].includes(document.activeElement?.id);
 function keyRender(force) { if (state.tab !== 'key') return; if (!force && keyBusyPick()) return; renderKey(); }   // 날짜 칸을 만지는 중에는 다시 그리지 않는다(선택창 닫힘 방지)
+const telLink = o => `<a href="tel:${esc(String(o.phone).replace(/[^0-9+]/g, ''))}">${esc(o.phone)}</a>`;
+/* 객실키발급현황 카드의 전화번호 — 합친(대리예약) 카드는 누구 번호인지 이름을 붙여 모두 보여 준다 */
+function keyPhones(x, mn) {
+  const list = mn ? [mn.booker, ...mn.stayers] : [x];
+  const seen = new Set(), out = [];
+  list.forEach(o => { if (!o || !o.phone || seen.has(o.phone)) return; seen.add(o.phone); out.push(`<span>${mn ? esc(o.guestName || '이름 없음') + ' ' : ''}${telLink(o)}</span>`); });
+  return out.length ? out.join('') : '<span>전화번호 없음</span>';
+}
 function keyCard(x) {
   const rooms = (x.keyRooms && x.keyRooms.length ? x.keyRooms : x.rooms) || [], t = ms(x.keyIssuedAt) || Date.now();
   const mn = mergeNames(x);
   const who = mn ? `예약 ${esc(mn.booker.guestName || '이름 없음')} · 투숙 ${mn.stayers.map(o => esc(o.guestName || '이름 없음')).join(', ')}` : esc(x.guestName || '이름 없음');
   const busy = state.busy.has('k:' + x.id) ? ' busy' : '';
   return `<article class="card gcard" style="margin:0"><div class="l1" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><span class="kroom">${rooms.length ? rooms.map(r => esc(r) + '호').join(' · ') : '객실 없음'}</span><span style="font-size:14.5px">${who}</span><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${esc(x.keyIssuedByName || '')} · ${fmtT(t)} 발급</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}</span>${x.carNumber ? `<span>차량 ${esc(x.carNumber)}</span>` : ''}${x.arrivalTime ? `<span>도착 ${esc(x.arrivalTime)}</span>` : ''}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}</span>${x.carNumber ? `<span>차량 ${esc(x.carNumber)}</span>` : ''}${x.arrivalTime ? `<span>도착 ${esc(x.arrivalTime)}</span>` : ''}${keyPhones(x, mn)}</div>
     <div class="rrow" style="margin-top:8px"><button class="mini-btn${busy}" data-kundo="${esc(x.id)}">발급 취소</button></div></article>`;
 }
 function keyToolsHtml() {
