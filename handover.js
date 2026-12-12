@@ -178,7 +178,7 @@ export function start(ctx) {
       if (S.mine.has(h.id)) continue;
       const a = h.lastAction, isTo = h.toUid === u.uid, isFrom = h.fromUid === u.uid, gm = u.role === 'admin';
       let msg = '';
-      if ((a === 'send' || a === 'resend') && isTo) msg = '새 인계가 도착했습니다. 인계 탭에서 수락해 주세요.';
+      if ((a === 'send' || a === 'resend') && isTo) msg = '새 인계가 도착했습니다. 중요업무(인계포함) 탭에서 수락해 주세요.';
       else if (a === 'reassign' && isTo) msg = '인계의 인수자로 지정됐습니다. 수락해 주세요.';
       else if (a === 'reassign' && h.prevToUid === u.uid) msg = '받았던 인계의 인수자가 바뀌었습니다.';
       else if (a === 'accept' && isFrom) msg = `${h.toName}님이 인계를 수락했습니다.`;
@@ -450,7 +450,7 @@ export function start(ctx) {
     if (!S.liveLoaded || !S.draftsLoaded) return '<div class="empty"><b>인계를 불러오는 중입니다</b></div>';
     const views = [['in', '받은 인계'], ['out', '보낸 인계'], ['all', '전체'], ['past', '지난 건']];
     const rows = visible();
-    const empty = { in: ['받은 인계가 없습니다', '누군가 인계를 보내면 여기에 나타납니다.'], out: ['보낸 인계가 없습니다', '부재 전에 ‘새 인계’로 업무를 넘겨 주세요.'], all: ['진행 중인 인계가 없습니다', '‘새 인계’로 시작할 수 있습니다.'], past: ['지난 건이 없습니다', '종결하거나 취소한 인계가 여기에 모입니다.'] }[S.view];
+    const empty = { in: ['받은 인계가 없습니다', '누군가 인계를 보내면 여기에 나타납니다.'], out: ['보낸 인계가 없습니다', '부재 전에 ‘새 업무 → 인계’로 업무를 넘겨 주세요.'], all: ['진행 중인 인계가 없습니다', '‘새 업무 → 인계’로 시작할 수 있습니다.'], past: ['지난 건이 없습니다', '종결하거나 취소한 인계가 여기에 모입니다.'] }[S.view];
     let listHtml;
     if (S.view === 'past' && S.pastLoading) listHtml = '<div class="empty"><b>지난 건을 불러오는 중입니다</b></div>';
     else if (S.view === 'past' && S.errors.past) listHtml = '<div class="empty"><b>지난 건을 불러오지 못했습니다</b>‘지난 건’을 다시 눌러 주세요.</div>';
@@ -523,6 +523,8 @@ export function start(ctx) {
 
   return {
     render,
+    /** 허브의 ‘새 업무 → 인계’ 에서 호출 */
+    openNew() { openForm(null); },
     /** 탭 배지: 내가 수락해야 하는 인계 수 */
     badge() { const u = me(); return u ? S.live.filter(h => h.status === 'sent' && h.toUid === u.uid).length : 0; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */

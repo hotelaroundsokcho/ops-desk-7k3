@@ -241,7 +241,7 @@ export function start(ctx) {
     for (const w of next) {
       if (S.mine.has(w.id)) continue;
       const old = S.live.find(x => x.id === w.id), toMe = (w.toUids || []).includes(u.uid);
-      if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 중요업무가 도착했습니다. 중요업무 탭에서 확인해 주세요.' : '새 중요업무가 도착했습니다. 중요업무 탭에서 확인해 주세요.', 7000); continue; }
+      if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 중요업무가 도착했습니다. 중요업무(인계포함) 탭에서 확인해 주세요.' : '새 중요업무가 도착했습니다. 중요업무(인계포함) 탭에서 확인해 주세요.', 7000); continue; }
       if (toMe && old && revOf(w) > revOf(old)) toast(`‘${w.title}’ 중요업무 내용이 수정됐습니다. 다시 확인해 주세요.`, 8000);
       if (!old || w.fromUid !== u.uid) continue;
       for (const id of w.toUids || []) {
@@ -551,8 +551,8 @@ export function start(ctx) {
     if (!views.some(([k]) => k === S.view)) S.view = views[0][0];
     const empty = {
       in: ['받은 중요업무가 없습니다', '누군가 중요업무를 보내면 여기에 나타납니다.'],
-      sent: ['진행 중인 중요업무가 없습니다', '‘새 중요업무’로 직원에게 일을 맡길 수 있습니다.'],
-      sched: ['예약한 중요업무가 없습니다', '‘새 중요업무’에서 ‘예약’을 고르면 정한 시각에 보냅니다.'],
+      sent: ['진행 중인 중요업무가 없습니다', '‘새 업무 → 업무’로 직원에게 일을 맡길 수 있습니다.'],
+      sched: ['예약한 중요업무가 없습니다', '‘새 업무 → 업무’에서 ‘예약’을 고르면 정한 시각에 보냅니다.'],
       past: ['지난 건이 없습니다', '종결하거나 취소한 중요업무가 여기에 모입니다.']
     }[S.view];
     const rows = visible();
@@ -616,6 +616,8 @@ export function start(ctx) {
 
   return {
     render,
+    /** 허브의 ‘새 업무 → 업무’ 에서 호출 */
+    openNew() { if (canWrite(me())) openForm(null); else toast('점장·부점장·매니저만 중요업무를 보낼 수 있습니다.'); },
     /** 탭 배지: 내가 아직 '확인' 안 한 공개된 지시 수 */
     badge() { const u = me(); return u ? S.live.filter(w => w.released === true && (w.toUids || []).includes(u.uid) && rcptState(w, u.uid) === 'none').length : 0; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */

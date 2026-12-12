@@ -170,6 +170,17 @@ button.pill{border:0;cursor:pointer}
 
 /* ═══════════ 도구 줄 ═══════════ */
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;align-items:center}
+.whub{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.whub-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.whub .cnt{display:inline-block;margin-left:7px;min-width:18px;padding:0 6px;border-radius:9px;background:var(--rust);color:var(--on-rust);font-size:12px;line-height:18px;font-weight:700}
+.whub-new{min-height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--sea);color:var(--on-sea);font-weight:700;font-size:14px}
+.whub-q{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;padding:12px;border-radius:14px;background:var(--surface);box-shadow:var(--sh-s)}
+.whub-q>b{flex:1 0 100%;font-size:14px}
+.whub-q button{flex:1 1 200px;min-height:56px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface2);text-align:left;color:var(--ink)}
+.whub-q button span{font-weight:700;font-size:15px}.whub-q button small{font-size:12px;color:var(--ink2)}
+.whub-q button.ghost{flex:0 0 auto;min-height:44px;border-color:transparent;align-self:center;color:var(--ink2)}
+.whub-q button:focus-visible,.whub-bar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#whub-body [data-ho="new"],#whub-body [data-wo="new"]{display:none}
 .seg{display:inline-flex;background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:14px;padding:3px}
 .seg button{min-height:40px;padding:0 16px;border:0;border-radius:11px;background:transparent;font-weight:600;font-size:14px;color:var(--ink2)}
 .seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sh-s)}
@@ -487,7 +498,7 @@ const I = {
 I.doc = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M14 3.5V8h4M9 12.5h6M9 16h4"/></svg>';
 I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/></svg>';
 I.key = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="3.8"/><path d="m10.8 12.2 8.2-8.2M15.5 7.5l2.5 2.5M13 10l2 2"/></svg>';
-const TAB_SHORT = { guest: ['체크인/체크아웃', '체크인'], key: ['객실키발급현황', '객실키'] };   // [좌측 레일, 모바일 하단 바]
+const TAB_SHORT = { guest: ['체크인/체크아웃', '체크인'], key: ['객실키발급현황', '객실키'], wo: ['중요업무(인계포함)', '중요업무'] };   // [좌측 레일, 모바일 하단 바]
 I.task = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16" rx="3"/><path d="M9 4.5V3.5h6v1"/><path d="m8.8 12.3 2.2 2.2 4.2-4.3"/></svg>';
 
 /* ───────── 상태 ───────── */
@@ -608,7 +619,7 @@ function startData() {
 }
 
 /* ───────── 업무인수인계(별도 파일 handover.js) — 불러오기·실행에 실패해도 예약·문의 기능에는 영향이 없어야 한다 ───────── */
-const HO_VER = '20261130';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const HO_VER = '20261212';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const hoSafe = (fn, fallback) => { try { return ho ? fn(ho) : fallback; } catch (e) { console.error('[handover]', e); return fallback; } };
 function startHandover() {
   const gen = ++hoGen; hoFailed = false;
@@ -616,9 +627,9 @@ function startHandover() {
     .then(([mod, fs]) => {
       if (gen !== hoGen || !state.staff) return;   // 그 사이 로그아웃·재구독이 있었으면 버린다
       ho = mod.start({ db, fs, me: () => state.staff, toast, refresh: hoRefresh });
-      renderChrome(); if (state.tab === 'ho') renderPane();
+      renderChrome(); if (state.tab === 'wo') renderPane();
     })
-    .catch(e => { console.error('[handover] load', e); if (gen !== hoGen) return; hoFailed = true; if (state.tab === 'ho') renderPane(); });
+    .catch(e => { console.error('[handover] load', e); if (gen !== hoGen) return; hoFailed = true; if (state.tab === 'wo') renderPane(); });
 }
 function stopHandover() {
   hoGen++; const h = ho; ho = null; hoFailed = false; hoSig = '';
@@ -627,16 +638,16 @@ function stopHandover() {
 function hoRefresh() {
   const sig = hoSafe(h => h.badge() + '|' + h.banners().join(''), '');
   if (sig !== hoSig) { hoSig = sig; renderChrome(); }   // 배지·경고가 바뀐 때만 상단을 다시 그림(경고 반복 낭독 방지)
-  if (state.tab === 'ho') renderPane();
+  if (state.tab === 'wo') renderPane();
 }
-function renderHandover() {
-  const p = $('#pane'); if (!p) return;
+function renderHandover(p = $('#pane')) {
+  if (!p) return;
   if (ho) { try { ho.render(p); return; } catch (e) { console.error('[handover] render', e); } }
   p.innerHTML = ho || hoFailed ? '<div class="empty"><b>인계 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>인계를 불러오는 중입니다</b></div>';
 }
 
 /* ───────── 중요업무(별도 파일 workorder.js, 2026-12-08) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const WO_VER = '20261211b';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const WO_VER = '20261212';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const woSafe = (fn, fallback) => { try { return wo ? fn(wo) : fallback; } catch (e) { console.error('[workorder]', e); return fallback; } };
 function startWorkOrder() {
   const gen = ++woGen; woFailed = false;
@@ -657,10 +668,55 @@ function woRefresh() {
   if (sig !== woSig) { woSig = sig; renderChrome(); }
   if (state.tab === 'wo') renderPane();
 }
-function renderWorkOrder() {
-  const p = $('#pane'); if (!p) return;
+function renderWorkOrder(p = $('#pane')) {
+  if (!p) return;
   if (wo) { try { wo.render(p); return; } catch (e) { console.error('[workorder] render', e); } }
   p.innerHTML = wo || woFailed ? '<div class="empty"><b>중요업무 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>중요업무를 불러오는 중입니다</b></div>';
+}
+
+/* ───────── 중요업무(인계포함) 허브 — 인계(handover.js)와 중요업무(workorder.js)를 한 탭에서 ‘업무 / 인계’로 나눠 보여준다.
+   저장소(Firestore 컬렉션)와 규칙은 그대로 두고 화면만 합쳤다. ───────── */
+let whubSig = '';
+function renderWoHub() {
+  const p = $('#pane'); if (!p) return;
+  const hoN = hoSafe(h => h.badge(), 0), woN = woSafe(w => w.badge(), 0);
+  if (!state.woKind) state.woKind = hoN > 0 && woN === 0 ? 'ho' : 'wo';   // 처음 열 때만: 수락할 인계만 있으면 인계부터
+  const k = state.woKind;
+  let body = p.querySelector('#whub-body');
+  if (!body || !p.querySelector('.whub')) {
+    p.innerHTML = '<div class="whub"><div class="whub-bar"></div><div class="whub-ask" hidden></div></div><div id="whub-body"></div>';
+    body = p.querySelector('#whub-body'); whubSig = '';
+  }
+  const sig = `${k}|${hoN}|${woN}`;
+  if (sig !== whubSig) {
+    whubSig = sig;
+    const bar = p.querySelector('.whub-bar'), had = bar.contains(document.activeElement) ? document.activeElement.dataset.fk : '';
+    bar.innerHTML = `<div class="seg" role="group" aria-label="분류">
+      <button type="button" data-act="whkind" data-v="wo" data-fk="k-wo" aria-pressed="${k === 'wo'}">업무${woN ? `<span class="cnt" aria-label="확인 전 ${woN}건">${woN}</span>` : ''}</button>
+      <button type="button" data-act="whkind" data-v="ho" data-fk="k-ho" aria-pressed="${k === 'ho'}">인계${hoN ? `<span class="cnt" aria-label="수락 전 ${hoN}건">${hoN}</span>` : ''}</button></div>
+      <button type="button" class="whub-new" data-act="wonew" data-fk="new" aria-haspopup="true">+ 새 업무</button>`;
+    if (had) bar.querySelector(`[data-fk="${had}"]`)?.focus({ preventScroll: true });
+  }
+  if (k === 'ho') renderHandover(body); else renderWorkOrder(body);
+}
+function whubAsk(open, back) {
+  const p = $('#pane'), ask = p?.querySelector('.whub-ask'); if (!ask) return;
+  if (!open) { ask.hidden = true; ask.innerHTML = ''; if (back) p.querySelector('.whub-new')?.focus(); return; }
+  ask.hidden = false;
+  ask.innerHTML = `<div class="whub-q" role="group" aria-label="새 업무 종류">
+    <b>무엇을 만들까요?</b>
+    <button type="button" data-act="whpick" data-v="wo"><span>업무</span><small>점장·부점장·매니저가 직원에게 맡기는 중요업무</small></button>
+    <button type="button" data-act="whpick" data-v="ho"><span>인계</span><small>내가 자리를 비우는 동안 맡길 일을 넘기는 인계</small></button>
+    <button type="button" class="ghost" data-act="whclose">닫기</button></div>`;
+  ask.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); whubAsk(false, true); } };
+  ask.querySelector('[data-act="whpick"]')?.focus();
+}
+function whubPick(v) {
+  const kind = v === 'ho' ? 'ho' : 'wo';
+  whubAsk(false); state.woKind = kind; renderWoHub();
+  const m = kind === 'ho' ? ho : wo;
+  if (!m) return toast('아직 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요.');
+  try { m.openNew(); } catch (e) { console.error('[whub] openNew', e); toast('새 업무 창을 열지 못했습니다. 새로고침해 주세요.', 5000); }
 }
 
 /* ───────── 전자세금계산서(별도 파일 taxinv.js, 2026-12-04) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
@@ -932,14 +988,15 @@ function renderChrome() {
 
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0), woN = woSafe(w => w.badge(), 0), txN = txSafe(t => t.badge(), 0);
-  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['key', '객실키발급현황', I.key], ['ho', '인계', I.swap], ['wo', '중요업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 중요업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['key', '객실키발급현황', I.key], ['wo', '중요업무(인계포함)', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'wo' && woN + hoN ? `<span class="badge" aria-label="확인·수락할 업무 ${woN + hoN}건 (업무 ${woN}, 인계 ${hoN})">${woN + hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending, ...(state.filter.scope === 'date' ? state.byDate.rows || [] : [])].map(r => r.channel).filter(Boolean))].sort(); }
 const channelOpts = () => { const f = state.filter, L = channels(); if (f.channel && !L.includes(f.channel)) L.push(f.channel); return `<option value="">모든 채널</option>${L.map(c => `<option ${f.channel === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}`; };
 function renderPane() {
   const p = $('#pane'); if (!p) return;
+  if (state.tab !== 'wo') whubSig = '';
   if (state.tab === 'rsv') {
     const f = state.filter;
     p.innerHTML = `${goLinksHtml()}<div class="tools">
@@ -954,8 +1011,7 @@ function renderPane() {
   else if (state.tab === 'inq') renderInq();
   else if (state.tab === 'unp') renderUnparsed();
   else if (state.tab === 'acc') renderAccounts();
-  else if (state.tab === 'ho') renderHandover();
-  else if (state.tab === 'wo') renderWorkOrder();
+  else if (state.tab === 'wo') renderWoHub();
   else if (state.tab === 'tax') renderTaxInv();
   else if (state.tab === 'guest') renderGuest();
   else if (state.tab === 'key') renderKey();
@@ -1571,7 +1627,7 @@ async function toggleGuestCheck(id) {
     if (u.role !== 'admin') return toast('객실을 먼저 입력해 주세요. 객실을 저장하면 확인할 수 있어요.');
     if (!confirm('이 접수에는 객실이 없습니다.\n중복 접수처럼 객실을 적을 필요가 없는 건만 객실 없이 확인하세요.\n\n객실 없이 확인할까요?')) return;
   }
-  if (!want && r.keyIssued) return toast('객실키 발급이 기록된 접수입니다. 점장이 발급을 먼저 취소해 주세요.');
+  if (!want && r.keyIssued) return toast('객실키 발급이 기록된 접수입니다. 발급을 먼저 취소해 주세요.');
   if (!want) {
     if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
     if (!confirm('담당자 확인을 해제하면 다시 확인 전 건수에 들어갑니다. 해제할까요?')) return;
@@ -2183,7 +2239,11 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
-  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (d.tab === 'guest') { guestShowToday(); markGuestSeen(); } if (d.tab === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
+  if (a === 'whkind') { state.woKind = d.v === 'ho' ? 'ho' : 'wo'; return renderWoHub(); }
+  if (a === 'wonew') return whubAsk(true);
+  if (a === 'whclose') return whubAsk(false, true);
+  if (a === 'whpick') return whubPick(d.v);
+  if (a === 'tab') { const tb = d.tab === 'ho' ? 'wo' : d.tab; if (d.tab === 'ho') state.woKind = 'ho'; state.tab = tb; if (tb === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (tb === 'guest') { guestShowToday(); markGuestSeen(); } if (tb === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
   else if (a === 'scope') { state.filter.scope = d.v; if (d.v === 'date') state.byDate.key = ''; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }
