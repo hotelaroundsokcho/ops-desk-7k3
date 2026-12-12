@@ -120,6 +120,7 @@ button.pill{border:0;cursor:pointer}
 .tabs button svg{width:22px;height:22px}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--surface)}
 .tabs .badge{position:absolute;top:5px;right:calc(50% - 26px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--rust);color:var(--on-rust);font-size:11px;display:inline-grid;place-items:center}
+.tabs .lb-f{display:none}   /* 체크인/체크아웃: 하단 바(좁음)는 '체크인', 좌측 레일은 전체 이름 */
 
 /* ═══════════ 데스크톱: 좌측 레일 ═══════════ */
 @media (min-width:920px){
@@ -133,6 +134,7 @@ button.pill{border:0;cursor:pointer}
   .tabs button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sh-s)}
   .tabs button:not([aria-selected=true]):hover{background:color-mix(in srgb,var(--surface) 55%,transparent)}
   .tabs .badge{position:static;margin-left:auto}
+  .tabs .lb-f{display:inline;white-space:nowrap} .tabs .lb-s{display:none}
   .bar{order:3;margin-top:auto;position:relative;display:grid;gap:8px;justify-content:stretch}
   .chip{max-width:none;width:100%;min-height:44px;border-radius:14px}
   .chip .lbl{display:inline}
@@ -922,8 +924,8 @@ function renderChrome() {
 
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0), woN = woSafe(w => w.badge(), 0), txN = txSafe(t => t.badge(), 0);
-  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인', I.out], ['ho', '인계', I.swap], ['wo', '중요업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}<span>${l}</span>${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 중요업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['ho', '인계', I.swap], ['wo', '중요업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${k === 'guest' ? '<span class="lb-f">체크인/체크아웃</span><span class="lb-s">체크인</span>' : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 중요업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending, ...(state.filter.scope === 'date' ? state.byDate.rows || [] : [])].map(r => r.channel).filter(Boolean))].sort(); }
