@@ -2055,8 +2055,8 @@ async function loadKey() {
   try {
     const col = collection(db, 'guestLogs');
     const q = k.basis === 'checkIn'
-      ? query(col, where('checkin', '>=', r.from), where('checkin', '<', r.to), orderBy('checkin', 'asc'), limit(KEY_MAX + 1))
-      : query(col, where('keyIssuedAt', '>=', new Date(r.from + 'T00:00:00+09:00')), where('keyIssuedAt', '<', new Date(r.to + 'T00:00:00+09:00')), orderBy('keyIssuedAt', 'asc'), limit(KEY_MAX + 1));
+      ? query(col, where('checkin', '>=', r.from), where('checkin', '<', r.to), orderBy('checkin', 'desc'), limit(KEY_MAX + 1))
+      : query(col, where('keyIssuedAt', '>=', new Date(r.from + 'T00:00:00+09:00')), where('keyIssuedAt', '<', new Date(r.to + 'T00:00:00+09:00')), orderBy('keyIssuedAt', 'desc'), limit(KEY_MAX + 1));
     const snap = await getDocs(q);
     if (seq !== k.seq) return;   // 그 사이 다른 기간을 골랐으면 버린다
     k.cut = snap.docs.length > KEY_MAX;
@@ -2078,8 +2078,8 @@ function keyRows() {
   state.guest.forEach(x => m.set(x.id, x));   // 실시간 목록의 최신 값이 이긴다(발급·취소가 곧바로 보이게)
   return [...m.values()].filter(x => keyDone(x) && !x.mergedInto && keyIn(x, r))
     .sort((a, b) => k.basis === 'checkIn'
-      ? String(a.checkin).localeCompare(String(b.checkin)) || String((a.keyRooms || a.rooms || [])[0] || '').localeCompare(String((b.keyRooms || b.rooms || [])[0] || ''), 'en', { numeric: true })
-      : (ms(a.keyIssuedAt) || Date.now()) - (ms(b.keyIssuedAt) || Date.now()));
+      ? String(b.checkin).localeCompare(String(a.checkin)) || (ms(b.keyIssuedAt) || Date.now()) - (ms(a.keyIssuedAt) || Date.now())   // 체크인일 최근순 → 같은 날은 발급 최근순
+      : (ms(b.keyIssuedAt) || Date.now()) - (ms(a.keyIssuedAt) || Date.now()));   // 발급 최근순
 }
 const keyBusyPick = () => ['kt-d', 'kt-y', 'kt-m'].includes(document.activeElement?.id);
 function keyRender(force) { if (state.tab !== 'key') return; if (!force && keyBusyPick()) return; renderKey(); }   // 날짜 칸을 만지는 중에는 다시 그리지 않는다(선택창 닫힘 방지)
