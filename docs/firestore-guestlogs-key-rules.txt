@@ -1,0 +1,122 @@
+// ───── 체크인·체크아웃 접수 (2026-12-12 '객실키 발급 체크' 추가) ─────
+// 게시된 guestLogs 블록 전체를 아래로 바꾼다. 다른 규칙은 건드리지 않는다.
+// 12-12 변경 4곳: ① checkOk 해제 분기에 keyIssued 검사 ② roomsOk 에 keyIssued 검사 ③ mergeOk 에 keyIssued 검사 ④ keyOk() 추가 + allow update 에 keyOk() 추가
+match /guestLogs/{id} {
+  function nx() { return request.resource.data; }
+  function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+  function roomList() { return ['304', '307', '313', '319', '409', '416', '505', '514', '517', '608', '609', '711', '717', '718', '803', '814', '816', '912', '1014', '1019', '1020', '1105', '1108', '1109', '1114', '1215', '1304', '1306', '1312', '1413', '1414', '1418', '1502', '1521', '1620', '1701', '1707', '1721', '1801', '1810', '1811', '1825', '1909', '1916', '1927', '2005', '2011']; }
+
+  // 담당자 확인: 확인은 본인 명의·서버 시각, 해제는 점장만.
+  // 체크인 접수는 객실이 저장된 뒤에만 확인 가능(2026-12-07). 점장은 중복 접수 등 예외로 객실 없이 확인 가능.
+  function roomReady() {
+    return resource.data.get('kind', '') != 'checkin' || resource.data.get('rooms', []).size() > 0 || isAdmin();
+  }
+  function checkOk() {
+    return changed().hasOnly(['checked', 'checkedBy', 'checkedByName', 'checkedAt'])
+      && (
+        ( resource.data.get('checked', false) == false && roomReady()
+          && nx().checked == true && nx().checkedBy == request.auth.uid
+          && nx().checkedByName == myName() && nx().checkedAt == request.time )
+        ||
+        ( isAdmin() && resource.data.get('checked', false) == true
+          && resource.data.get('keyIssued', false) == false
+          && nx().checked == false && nx().checkedBy == null
+          && nx().checkedByName == null && nx().checkedAt == null )
+      );
+  }
+
+  // 객실 입력·수정: 모든 직원. 체크인 접수만, 실제 47실만, 최대 10개.
+  // roomsRev 는 1씩만 올라가고(동시 수정 시 늦은 쪽은 거부), 변경 이력(roomsLog)은 기존 기록을 지우거나 고칠 수 없고 맨 뒤에 1건만 붙는다(최대 30건, 넘으면 가장 오래된 1건이 빠짐).
+  function logOk(log0, log1) {
+    return log1 is list && log1.size() >= 1 && log1.size() <= 30
+      && ( (log1.size() == log0.size() + 1 && (log0.size() == 0 || log1[0:log0.size()] == log0))
+        || (log0.size() == 30 && log1.size() == 30 && log1[0:29] == log0[1:30]) );
+  }
+  function entryOk(e) {
+    return e.keys().hasOnly(['uid', 'name', 'at', 'from', 'to'])
+      && e.uid == request.auth.uid && e.name == myName()
+      && e.at is timestamp && e.at > request.time - duration.value(10, 'm') && e.at < request.time + duration.value(10, 'm')
+      && e.from == resource.data.get('rooms', []) && e.to == nx().rooms;
+  }
+  function roomsOk() {
+    return changed().hasOnly(['rooms', 'roomsRev', 'roomsBy', 'roomsByName', 'roomsAt', 'roomsPending', 'roomsLog'])
+      && nx().roomsPending == true
+      && resource.data.kind == 'checkin'
+      && resource.data.get('mergedInto', '') == ''
+      && resource.data.get('keyIssued', false) == false
+      && nx().rooms is list && nx().rooms.size() <= 10 && nx().rooms.hasOnly(roomList())
+      && (resource.data.get('checked', false) == false || nx().rooms.size() > 0 || resource.data.get('rooms', []).size() == 0)
+      && nx().roomsRev == resource.data.get('roomsRev', 0) + 1
+      && nx().roomsBy == request.auth.uid && nx().roomsByName == myName() && nx().roomsAt == request.time
+      && logOk(resource.data.get('roomsLog', []), nx().roomsLog)
+      && entryOk(nx().roomsLog[nx().roomsLog.size() - 1]);
+  }
+
+  // 같은 예약 합치기(2026-12-11): 숨는 쪽 문서 1건에만 쓴다. 합치기는 직원 누구나, 해제는 점장만. 이력은 뒤에 1건만 붙는다.
+  function mergeLogOk(action, other) {
+    return logOk(resource.data.get('mergeLog', []), nx().mergeLog)
+      && nx().mergeLog[nx().mergeLog.size() - 1].keys().hasOnly(['uid', 'name', 'at', 'action', 'other'])
+      && nx().mergeLog[nx().mergeLog.size() - 1].uid == request.auth.uid
+      && nx().mergeLog[nx().mergeLog.size() - 1].name == myName()
+      && nx().mergeLog[nx().mergeLog.size() - 1].at is timestamp
+      && nx().mergeLog[nx().mergeLog.size() - 1].at > request.time - duration.value(10, 'm')
+      && nx().mergeLog[nx().mergeLog.size() - 1].at < request.time + duration.value(10, 'm')
+      && nx().mergeLog[nx().mergeLog.size() - 1].action == action
+      && nx().mergeLog[nx().mergeLog.size() - 1].other == other;
+  }
+  function target() { return get(/databases/$(database)/documents/guestLogs/$(nx().mergedInto)).data; }
+  function mergeFields() {
+    return changed().hasOnly(['mergedInto', 'mergedBooker', 'mergedBy', 'mergedByName', 'mergedAt', 'mergeLog'])
+      && resource.data.get('kind', '') == 'checkin'
+      && nx().mergedBy == request.auth.uid && nx().mergedByName == myName() && nx().mergedAt == request.time;
+  }
+  function mergeOk() {
+    return mergeFields()
+      && resource.data.get('mergedInto', '') == ''
+      && resource.data.get('keyIssued', false) == false
+      && nx().mergedInto is string && nx().mergedInto != '' && nx().mergedInto != id
+      && target().kind == 'checkin' && target().get('mergedInto', '') == ''
+      && target().checkin == resource.data.checkin   // 2026-12-12: 체크아웃일은 달라도 합칠 수 있다(체크인일만 같으면)
+      && (resource.data.get('rooms', []).size() == 0 || target().get('rooms', []).hasOnly(resource.data.rooms) && resource.data.rooms.hasOnly(target().get('rooms', [])))
+      && (nx().mergedBooker == id || nx().mergedBooker == nx().mergedInto)
+      && mergeLogOk('merge', nx().mergedInto);
+  }
+  function unmergeOk() {
+    return isAdmin() && mergeFields()
+      && resource.data.get('mergedInto', '') != ''
+      && nx().mergedInto == '' && nx().mergedBooker == ''
+      && mergeLogOk('unmerge', resource.data.mergedInto);
+  }
+  function separateOk() {
+    return changed().hasOnly(['notSame', 'mergeLog'])
+      && resource.data.get('kind', '') == 'checkin'
+      && nx().notSame is list && nx().notSame.size() <= 20
+      && nx().notSame.size() == resource.data.get('notSame', []).size() + 1
+      && nx().notSame.hasAll(resource.data.get('notSame', []))
+      && mergeLogOk('separate', nx().notSame[nx().notSame.size() - 1]);
+  }
+
+  // 객실키 발급(2026-12-12): 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만, 본인 명의·서버 시각으로 기록. 발급 당시 객실(keyRooms)을 복사해 둔다. 취소는 점장만.
+  function keyOk() {
+    return changed().hasOnly(['keyIssued', 'keyIssuedBy', 'keyIssuedByName', 'keyIssuedAt', 'keyRooms'])
+      && resource.data.get('kind', '') == 'checkin'
+      && (
+        ( resource.data.get('keyIssued', false) == false
+          && resource.data.get('checked', false) == true
+          && resource.data.get('rooms', []).size() > 0
+          && resource.data.get('mergedInto', '') == ''
+          && nx().keyIssued == true && nx().keyIssuedBy == request.auth.uid
+          && nx().keyIssuedByName == myName() && nx().keyIssuedAt == request.time
+          && nx().keyRooms == resource.data.rooms )
+        ||
+        ( isAdmin() && resource.data.get('keyIssued', false) == true
+          && nx().keyIssued == false && nx().keyIssuedBy == null
+          && nx().keyIssuedByName == null && nx().keyIssuedAt == null
+          && nx().keyRooms == [] )
+      );
+  }
+
+  allow read: if isStaff();
+  allow create, delete: if false;
+  allow update: if isStaff() && (checkOk() || roomsOk() || mergeOk() || unmergeOk() || separateOk() || keyOk());
+}

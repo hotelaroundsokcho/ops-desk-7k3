@@ -226,6 +226,12 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true] b{color:var(--glass-ink)}
 .chk[aria-disabled=true]{cursor:default}
 .gcard .chk.noroom{opacity:.62}
+.gcard .chk.key.ready{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)}
+.gcard .chk.key.ready .box{border-color:var(--amber)} .gcard .chk.key.ready b,.gcard .chk.key.ready small{color:var(--amber-ink)}
+.kroom{font:600 19px/1.25 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.kday{margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--ink2)}
+.ksum{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 12px;font-size:14px}
+.ksum b{font-variant-numeric:tabular-nums}
 .gcard.need .chk.noroom{background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line)}
 .gcard.need .chk.noroom .box{border-color:var(--ink3);border-style:dashed}
 .gcard.need .chk.noroom b,.gcard.need .chk.noroom small{color:var(--ink2)}
@@ -480,13 +486,15 @@ const I = {
 
 I.doc = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M14 3.5V8h4M9 12.5h6M9 16h4"/></svg>';
 I.swap = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/></svg>';
+I.key = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="3.8"/><path d="m10.8 12.2 8.2-8.2M15.5 7.5l2.5 2.5M13 10l2 2"/></svg>';
+const TAB_SHORT = { guest: ['체크인/체크아웃', '체크인'], key: ['객실키발급현황', '객실키'] };   // [좌측 레일, 모바일 하단 바]
 I.task = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16" rx="3"/><path d="M9 4.5V3.5h6v1"/><path d="m8.8 12.3 2.2 2.2 4.2-4.3"/></svg>';
 
 /* ───────── 상태 ───────── */
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   filter: { scope: 'pending', channel: '', q: '' }, byDate: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0, show: 200 }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -924,8 +932,8 @@ function renderChrome() {
 
   const admin = state.staff.role === 'admin';
   const hoN = hoSafe(h => h.badge(), 0), woN = woSafe(w => w.badge(), 0), txN = txSafe(t => t.badge(), 0);
-  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['ho', '인계', I.swap], ['wo', '중요업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${k === 'guest' ? '<span class="lb-f">체크인/체크아웃</span><span class="lb-s">체크인</span>' : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 중요업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['key', '객실키발급현황', I.key], ['ho', '인계', I.swap], ['wo', '중요업무', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'ho' && hoN ? `<span class="badge" aria-label="수락할 인계 ${hoN}건">${hoN}</span>` : ''}${k === 'wo' && woN ? `<span class="badge" aria-label="확인 전 중요업무 ${woN}건">${woN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending, ...(state.filter.scope === 'date' ? state.byDate.rows || [] : [])].map(r => r.channel).filter(Boolean))].sort(); }
@@ -950,6 +958,7 @@ function renderPane() {
   else if (state.tab === 'wo') renderWorkOrder();
   else if (state.tab === 'tax') renderTaxInv();
   else if (state.tab === 'guest') renderGuest();
+  else if (state.tab === 'key') renderKey();
 }
 
 function rowHtml(r) {
@@ -1518,6 +1527,7 @@ function startGuestLogs() {
       if (state.tab === 'guest' && !state.guestDay) markGuestSeen();   // 지난 날짜를 보는 중에는 새 접수를 본 것으로 치지 않음(배지 유지)
       renderChrome();
       if (!state.guestDay) guestRender();   // 지난 날짜 보기 중에는 실시간 갱신으로 화면을 다시 그리지 않음
+      keyRender();   // 객실키발급현황 탭을 보는 중이면 새 값으로 갱신(날짜 고르는 중에는 건너뜀)
     },
     e => { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestLogs]', e); state.guestError = true; state.guestLoaded = true; if (state.tab === 'guest') renderPane(); }));
 }
@@ -1561,6 +1571,7 @@ async function toggleGuestCheck(id) {
     if (u.role !== 'admin') return toast('객실을 먼저 입력해 주세요. 객실을 저장하면 확인할 수 있어요.');
     if (!confirm('이 접수에는 객실이 없습니다.\n중복 접수처럼 객실을 적을 필요가 없는 건만 객실 없이 확인하세요.\n\n객실 없이 확인할까요?')) return;
   }
+  if (!want && r.keyIssued) return toast('객실키 발급이 기록된 접수입니다. 점장이 발급을 먼저 취소해 주세요.');
   if (!want) {
     if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
     if (!confirm('담당자 확인을 해제하면 다시 확인 전 건수에 들어갑니다. 해제할까요?')) return;
@@ -1821,7 +1832,7 @@ function guestCard(x) {
     [mn.booker, ...mn.stayers].filter(o => o.id !== x.id && o.phone).forEach(o => body.push(kv(`${esc(o.guestName || '이름 없음')} 연락처`, `<a href="tel:${esc(String(o.phone).replace(/[^0-9+]/g, ''))}">${esc(o.phone)}</a>`)));
   }
   return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}${title}<span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? mergedBlock(x) : ''}</article>`;
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
    - 기본은 '오늘'(한국 시간). 오늘 접수는 실시간 목록(최근 150건)에서 오늘 것만 골라 보여 주므로 새 접수가 바로 뜬다.
@@ -1887,7 +1898,10 @@ function renderGuest() {
     note = noteP(`오늘(${esc(fmtD(today))}) 접수 ${src.length}건 · 실시간${cut ? ` (최근 ${GUEST_LIVE_MAX}건까지만 표시)` : ''} · 다른 날짜는 캘린더에서 고르세요.`);
     empty = `<div class="empty"><b>오늘은 아직 ${kindLabel}접수가 없습니다</b>게스트가 폼을 제출하면 바로 여기에 나타납니다. 지난 접수는 캘린더에서 날짜를 고르세요.</div>`;
   }
-  const L = src.filter(x => (f === 'all' || x.kind === f) && !(guestHidden(x) && src.some(p => p.id === x.mergedInto)));   // 대표가 이 화면에 있을 때만 숨김
+  const nKey = src.filter(x => keyDone(x) && (f === 'all' || f === 'checkin')).length;   // 객실키 발급까지 끝난 접수는 이 화면에서 빠지고 '객실키발급현황'으로 간다
+  if (nKey) note += noteP(`객실키 발급을 마친 ${nKey}건은 <button class="mini-btn" data-act="tab" data-tab="key">객실키발급현황</button>에서 볼 수 있습니다.`);
+  const L = src.filter(x => (f === 'all' || x.kind === f) && !keyDone(x) && !(guestHidden(x) && src.some(p => p.id === x.mergedInto)));   // 대표가 이 화면에 있을 때만 숨김
+  if (!L.length && nKey) empty = `<div class="empty"><b>확인할 접수를 모두 마쳤습니다</b>객실키 발급까지 끝난 접수는 "객실키발급현황"에 있습니다.</div>`;
   p.innerHTML = `${tools}${note}${L.length ? `<div class="list">${L.map(guestCard).join('')}</div>` : empty}`;
   bindGuest();
 }
@@ -1895,6 +1909,7 @@ function bindGuest() {
   const p = $('#pane');
   p.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { state.guestFilter = b.dataset.g; renderGuest(); }; });
   p.querySelectorAll('[data-gchk]').forEach(b => { b.onclick = () => toggleGuestCheck(b.dataset.gchk); });
+  p.querySelectorAll('[data-gkey]').forEach(b => { b.onclick = () => toggleKey(b.dataset.gkey); });
   p.querySelectorAll('[data-mjoin]').forEach(b => { b.onclick = () => joinGuests(b.dataset.mjoin, b.dataset.other, b.dataset.booker); });
   p.querySelectorAll('[data-msep]').forEach(b => { b.onclick = () => separateGuests(b.dataset.msep, b.dataset.other); });
   p.querySelectorAll('[data-mundo]').forEach(b => { b.onclick = () => unmergeGuest(b.dataset.mundo); });
@@ -1914,6 +1929,164 @@ function bindGuest() {
     if (a === 'today') { guestShowToday(); markGuestSeen(); renderChrome(); renderGuest(); }
     else if (a === 'reload' && state.guestDay) loadGuestDay(state.guestDay);
   }; });
+}
+/* ───────── 객실키 발급 (2026-12-12 보스 요청) ─────────
+   흐름: 접수 도착 → 담당자 객실 입력·저장 → 담당자 확인(checked) → 객실키 발급 후 '발급' 체크(keyIssued) → 접수가 '객실키발급현황'으로 이동.
+   - 발급 체크는 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만 가능하다. 발급은 직원 누구나, 취소는 점장만(담당자 확인과 같은 규칙).
+   - 발급하는 순간의 객실을 keyRooms 에 복사해 둔다(나중에 객실이 바뀌어도 '무슨 객실의 키를 줬는지'가 남는다). Firestore 규칙이 같은 값인지 검사한다.
+   - 발급이 끝난 접수는 객실 수정·확인 해제·합치기가 막힌다(규칙에서도 검사). 고치려면 점장이 발급을 먼저 취소한다.
+   - 현황 조회: 체크인일 또는 발급일 기준 × 일/월/연. 단일 필드 범위 조회라 복합 색인이 필요 없다. 기록은 접수 보관 기간(90일)만 남는다. */
+const KEY_MAX = 1500;
+const keyDone = x => x.kind === 'checkin' && !!x.keyIssued;
+const keyReady = x => x.kind === 'checkin' && !!x.checked && (x.rooms || []).length > 0 && !x.keyIssued && !x.mergedInto;
+function keyChkHtml(x) {
+  const done = !!x.keyIssued, ready = keyReady(x), busy = state.busy.has('k:' + x.id), adm = state.staff?.role === 'admin';
+  if (!done && !ready && x.checked && !(x.rooms || []).length) return '';   // 객실 없이 확인한 예외 건(중복 접수 등)은 발급 대상이 아니다
+  const hint = !x.checked ? '담당자 확인 후 누를 수 있어요' : '객실키를 발급했으면 눌러 주세요';
+  const canToggle = done ? adm : ready;
+  return `<button class="chk key${ready ? ' ready' : ''}${!done && !ready ? ' noroom' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gkey="${esc(x.id)}">
+      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.keyIssuedByName || '')}</b><small>${fmtT(ms(x.keyIssuedAt))} 객실키 발급 완료</small>` : `<b>객실키 발급</b><small>${hint}</small>`}</span></button>`;
+}
+async function toggleKey(id) {
+  const bk = 'k:' + id; if (state.busy.has(bk)) return;
+  const r = [...state.guest, ...(state.guestDayRows || []), ...(state.keyView.rows || [])].find(x => x.id === id); if (!r) return;
+  const u = state.staff; if (!u) return;
+  const want = !r.keyIssued;
+  if (want) {
+    if (!keyReady(r)) return toast(!r.checked ? '담당자 확인을 먼저 눌러 주세요.' : '객실을 먼저 입력해 주세요.');
+    if (!confirm(`객실 ${r.rooms.join(', ')} 객실키를 발급 완료로 기록할까요?\n\n기록하면 "객실키발급현황"으로 옮겨지고, 취소는 점장만 할 수 있습니다.`)) return;
+  } else {
+    if (u.role !== 'admin') return toast('발급 취소는 점장만 할 수 있습니다.');
+    if (!confirm('객실키 발급 기록을 취소하면 체크인 화면의 "발급 대기"로 돌아갑니다. 취소할까요?')) return;
+  }
+  const data = want ? { keyIssued: true, keyIssuedBy: u.uid, keyIssuedByName: u.name || '', keyIssuedAt: serverTimestamp(), keyRooms: [...r.rooms] }
+    : { keyIssued: false, keyIssuedBy: null, keyIssuedByName: null, keyIssuedAt: null, keyRooms: [] };
+  state.busy.add(bk); guestRender(); keyRender(true);
+  try {
+    await updateDoc(doc(db, 'guestLogs', id), data);
+    const patch = x => { if (x.id === id) Object.assign(x, data, want ? { keyIssuedAt: new Date() } : {}); };
+    (state.guestDayRows || []).forEach(patch); (state.keyView.rows || []).forEach(patch);   // 한 번 불러온 목록은 직접 맞춘다(실시간 목록은 구독이 갱신)
+    toast(want ? '객실키 발급을 기록했습니다. 객실키발급현황으로 옮겼어요.' : '발급 기록을 취소했습니다.');
+  } catch (e) {
+    console.error('[guestKey]', e);
+    toast(e.code === 'permission-denied' ? '저장하지 못했습니다. 객실이 방금 바뀌었거나 다른 직원이 먼저 처리했을 수 있어요. 목록을 새로 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없습니다.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
+  } finally { state.busy.delete(bk); renderChrome(); guestRender(); keyRender(true); }
+}
+/* 객실키발급현황 탭 */
+const keyV = () => state.keyView;
+function keyEnter() { const k = keyV(); k.seq++; k.day = kstYmd(); k.key = ''; k.rows = null; k.error = false; k.cut = false; }   // 탭을 열 때마다 오늘로
+function keyRange() {
+  const k = keyV(); if (!validDay(k.day)) k.day = kstYmd();
+  const y = k.day.slice(0, 4), m = k.day.slice(0, 7);
+  if (k.unit === 'day') return { from: k.day, to: ymdAdd(k.day, 1), label: `${y}년 ${+k.day.slice(5, 7)}월 ${+k.day.slice(8)}일(${DOW[new Date(k.day + 'T12:00:00').getDay()]})` };
+  if (k.unit === 'month') return { from: `${m}-01`, to: nextMonth(m), label: `${y}년 ${+m.slice(5)}월` };
+  return { from: `${y}-01-01`, to: `${+y + 1}-01-01`, label: `${y}년` };
+}
+const keyKey = () => { const r = keyRange(); return `${keyV().basis}|${r.from}|${r.to}`; };
+function keyStep(n) {
+  const k = keyV(); keyRange();
+  let [y, m] = k.day.split('-').map(Number), next;
+  if (k.unit === 'day') next = ymdAdd(k.day, n);
+  else {
+    if (k.unit === 'month') { m += n; if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; } } else y += n;
+    next = `${y}-${pad(m)}-${pad(Math.min(+k.day.slice(8), new Date(y, m, 0).getDate()))}`;
+  }
+  if (!validDay(next)) return toast('조회할 수 있는 기간을 벗어났습니다.');
+  k.day = next; renderKey();
+}
+async function loadKey() {
+  const k = keyV(), r = keyRange(), seq = ++k.seq;
+  k.key = keyKey(); k.rows = null; k.error = false; k.cut = false; renderKey();
+  try {
+    const col = collection(db, 'guestLogs');
+    const q = k.basis === 'checkIn'
+      ? query(col, where('checkin', '>=', r.from), where('checkin', '<', r.to), orderBy('checkin', 'asc'), limit(KEY_MAX + 1))
+      : query(col, where('keyIssuedAt', '>=', new Date(r.from + 'T00:00:00+09:00')), where('keyIssuedAt', '<', new Date(r.to + 'T00:00:00+09:00')), orderBy('keyIssuedAt', 'asc'), limit(KEY_MAX + 1));
+    const snap = await getDocs(q);
+    if (seq !== k.seq) return;   // 그 사이 다른 기간을 골랐으면 버린다
+    k.cut = snap.docs.length > KEY_MAX;
+    k.rows = snap.docs.slice(0, KEY_MAX).map(d => ({ id: d.id, ...d.data() }));
+  } catch (e) {
+    if (seq !== k.seq) return;
+    console.error('[keyView]', e); k.error = true;
+  }
+  renderKey();
+}
+function keyIn(x, r) {   // 고른 기간 안인가
+  const k = keyV();
+  if (k.basis === 'checkIn') return !!x.checkin && x.checkin >= r.from && x.checkin < r.to;
+  const t = ms(x.keyIssuedAt) || Date.now(), d = kstYmd(t);   // 방금 누른 건은 서버 시각이 오기 전이라 지금으로 본다
+  return d >= r.from && d < r.to;
+}
+function keyRows() {
+  const k = keyV(), r = keyRange(), m = new Map((k.rows || []).map(x => [x.id, x]));
+  state.guest.forEach(x => m.set(x.id, x));   // 실시간 목록의 최신 값이 이긴다(발급·취소가 곧바로 보이게)
+  return [...m.values()].filter(x => keyDone(x) && !x.mergedInto && keyIn(x, r))
+    .sort((a, b) => k.basis === 'checkIn'
+      ? String(a.checkin).localeCompare(String(b.checkin)) || String((a.keyRooms || a.rooms || [])[0] || '').localeCompare(String((b.keyRooms || b.rooms || [])[0] || ''), 'en', { numeric: true })
+      : (ms(a.keyIssuedAt) || Date.now()) - (ms(b.keyIssuedAt) || Date.now()));
+}
+const keyBusyPick = () => ['kt-d', 'kt-y', 'kt-m'].includes(document.activeElement?.id);
+function keyRender(force) { if (state.tab !== 'key') return; if (!force && keyBusyPick()) return; renderKey(); }   // 날짜 칸을 만지는 중에는 다시 그리지 않는다(선택창 닫힘 방지)
+function keyCard(x) {
+  const rooms = (x.keyRooms && x.keyRooms.length ? x.keyRooms : x.rooms) || [], t = ms(x.keyIssuedAt) || Date.now(), adm = state.staff?.role === 'admin';
+  const mn = mergeNames(x);
+  const who = mn ? `예약 ${esc(mn.booker.guestName || '이름 없음')} · 투숙 ${mn.stayers.map(o => esc(o.guestName || '이름 없음')).join(', ')}` : esc(x.guestName || '이름 없음');
+  const busy = state.busy.has('k:' + x.id) ? ' busy' : '';
+  return `<article class="card gcard" style="margin:0"><div class="l1" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><span class="kroom">${rooms.length ? rooms.map(r => esc(r) + '호').join(' · ') : '객실 없음'}</span><span style="font-size:14.5px">${who}</span><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${esc(x.keyIssuedByName || '')} · ${fmtT(t)} 발급</span></div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}</span>${x.carNumber ? `<span>차량 ${esc(x.carNumber)}</span>` : ''}${x.arrivalTime ? `<span>도착 ${esc(x.arrivalTime)}</span>` : ''}</div>
+    ${adm ? `<div class="rrow" style="margin-top:8px"><button class="mini-btn${busy}" data-kundo="${esc(x.id)}">발급 취소(점장)</button></div>` : ''}</article>`;
+}
+function keyToolsHtml() {
+  const k = keyV(), y = +k.day.slice(0, 4), m = +k.day.slice(5, 7), years = dateYears();
+  const segBtn = (key, v, l) => `<button data-kt="${key}" data-v="${v}" aria-pressed="${k[key] === v}">${l}</button>`;
+  const ySel = `<select class="field" id="kt-y" aria-label="연도">${years.map(v => `<option value="${v}" ${v === y ? 'selected' : ''}>${v}년</option>`).join('')}</select>`;
+  const mSel = `<select class="field" id="kt-m" aria-label="월">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === m ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select>`;
+  const pick = k.unit === 'day' ? `<input class="field" type="date" id="kt-d" value="${k.day}" min="${years[0]}-01-01" max="${years[2]}-12-31" aria-label="날짜">` : k.unit === 'month' ? ySel + mSel : ySel;
+  const unit = { day: '날', month: '달', year: '해' }[k.unit];
+  return `<div class="tools"><div class="seg" role="group" aria-label="날짜 기준">${segBtn('basis', 'checkIn', '체크인일')}${segBtn('basis', 'issued', '발급일')}</div>
+    <div class="seg" role="group" aria-label="조회 단위">${segBtn('unit', 'day', '일')}${segBtn('unit', 'month', '월')}${segBtn('unit', 'year', '연')}</div>
+    <div class="dt-nav"><button class="mini-btn" data-kt="step" data-v="-1" aria-label="이전 ${unit}">‹</button>${pick}<button class="mini-btn" data-kt="step" data-v="1" aria-label="다음 ${unit}">›</button>
+      <button class="mini-btn" data-kt="today">오늘</button><button class="mini-btn" data-kt="reload">다시 불러오기</button></div></div>`;
+}
+function renderKey() {
+  const p = $('#pane'); if (!p || state.tab !== 'key') return;
+  const k = keyV(), r = keyRange(), tools = keyToolsHtml();
+  if (k.key !== keyKey()) { loadKey(); return; }   // 기간·기준이 바뀌었으면 한 번 불러온다
+  const noteP = s => `<p style="margin:0 0 10px;font-size:13px;color:var(--ink2)">${s}</p>`;
+  if (k.error) { p.innerHTML = tools + '<div class="empty"><b>발급 현황을 불러오지 못했습니다</b>"다시 불러오기"를 눌러 주세요. 계속되면 점장에게 알려 주세요.</div>'; return bindKey(); }
+  if (!k.rows) { p.innerHTML = tools + `<div class="empty"><b>불러오는 중입니다</b>${esc(r.label)} 발급 현황을 가져오고 있습니다.</div>`; return bindKey(); }
+  const rows = keyRows(), roomSet = new Set(rows.flatMap(x => (x.keyRooms && x.keyRooms.length ? x.keyRooms : x.rooms) || []));
+  const wait = state.guest.filter(x => keyReady(x) && ms(x.receivedAt) >= GUEST_CHECK_SINCE && !guestHidden(x)).length;
+  const basisL = k.basis === 'checkIn' ? '체크인일' : '발급일';
+  const sum = `<div class="ksum"><span>${esc(r.label)} · ${basisL} 기준</span><span>발급 <b>${rows.length}</b>건</span><span>객실 <b>${roomSet.size}</b>실</span></div>`;
+  let list = '', last = '';
+  rows.forEach(x => {
+    const day = k.basis === 'checkIn' ? x.checkin : kstYmd(ms(x.keyIssuedAt) || Date.now());
+    if (k.unit !== 'day' && day !== last) { list += `<div class="kday">${esc(fmtD(day))}</div>`; last = day; }
+    list += keyCard(x);
+  });
+  const waitNote = wait ? noteP(`발급 대기 ${wait}건이 있습니다. 담당자 확인을 마친 접수는 <button class="mini-btn" data-act="tab" data-tab="guest">체크인/체크아웃</button> 화면에서 "객실키 발급"을 체크하세요.`) : '';
+  const cut = k.cut ? noteP(`최대 ${KEY_MAX}건까지만 불러왔습니다. 기간을 좁혀 주세요.`) : '';
+  const keep = noteP(`접수 기록은 ${GUEST_KEEP_DAYS}일까지만 보관되므로 그 이전 기간은 비어 있을 수 있습니다.`);
+  p.innerHTML = `${tools}${sum}${waitNote}${cut}${rows.length ? `<div class="list">${list}</div>` : `<div class="empty"><b>이 기간에는 발급 기록이 없습니다</b>체크인 화면에서 담당자 확인 후 "객실키 발급"을 체크하면 여기에 쌓입니다.</div>`}${keep}`;
+  bindKey();
+}
+function bindKey() {
+  const p = $('#pane'), k = keyV();
+  p.querySelectorAll('[data-kt]').forEach(b => { b.onclick = () => {
+    const a = b.dataset.kt, v = b.dataset.v;
+    if (a === 'basis' || a === 'unit') { k[a] = v; renderKey(); }
+    else if (a === 'step') keyStep(+v);
+    else if (a === 'today') { k.day = kstYmd(); renderKey(); }
+    else if (a === 'reload') { k.key = ''; renderKey(); }
+  }; });
+  p.querySelectorAll('[data-kundo]').forEach(b => { b.onclick = () => toggleKey(b.dataset.kundo); });
+  const di = $('#kt-d', p), ys = $('#kt-y', p), ms_ = $('#kt-m', p);
+  if (di) di.onchange = () => { if (!validDay(di.value)) return; k.day = di.value; renderKey(); };   // 연도를 타이핑하는 중간값은 무시
+  const pickYm = () => { k.day = `${ys.value}-${ms_ ? pad(+ms_.value) : k.day.slice(5, 7)}-01`; renderKey(); };
+  if (ys) ys.onchange = pickYm;
+  if (ms_) ms_.onchange = pickYm;
 }
 function renderUnparsed() {
   const u = [...state.unparsed].sort((a, b) => ms(b.receivedAt) - ms(a.receivedAt));
@@ -2011,7 +2184,7 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
-  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (d.tab === 'guest') { guestShowToday(); markGuestSeen(); } renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
+  if (a === 'tab') { state.tab = d.tab; if (d.tab === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (d.tab === 'guest') { guestShowToday(); markGuestSeen(); } if (d.tab === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
   else if (a === 'scope') { state.filter.scope = d.v; if (d.v === 'date') state.byDate.key = ''; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }
