@@ -1694,15 +1694,29 @@ function guestHidden(x) {   // 대표 접수가 목록에 있을 때만 숨긴�
 }
 const mergedKids = x => guestAll().filter(o => o.mergedInto === x.id && o.id !== x.id);
 const carKey = v => { const k = String(v || '').replace(/[\s-]/g, ''); return (k.match(/\d/g) || []).length >= 4 ? k : ''; };   // '없음' 같은 값끼리 묶이지 않게
+/* 2026-12-12 보스 요청: 체크인일이 같은 접수끼리 차량번호·전화번호·예약자명 중 하나라도 같으면 "같은 예약인가요?"를 띄운다(체크아웃일 무관).
+   - 전화번호는 뒤 8자리, 이름은 공백 제거 후 2자 이상만 비교한다(빈 값·'없음'끼리 묶이지 않게).
+   - 이름만 같으면 동명이인일 수 있다고 안내한다. 합치기는 여전히 직원이 눌러야만 되고, '별도 예약'을 누르면 같은 짝은 다시 묻지 않는다. */
+const phoneKey = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : ''; };
+const nameKey = v => { const k = String(v || '').replace(/\s/g, '').toLowerCase(); return k.length >= 2 && !['없음', '미입력', '미기재'].includes(k) ? k : ''; };
+function sameFields(a, b) {   // 두 접수에서 같은 항목 이름들
+  const r = [], ca = carKey(a.carNumber), pa = phoneKey(a.phone), na = nameKey(a.guestName);
+  if (ca && ca === carKey(b.carNumber)) r.push('car');
+  if (pa && pa === phoneKey(b.phone)) r.push('phone');
+  if (na && na === nameKey(b.guestName)) r.push('name');
+  return r;
+}
+const SAME_LABEL = { car: '차량번호', phone: '전화번호', name: '예약자명' };
 function mergePair(x) {   // x(늦은 접수)에 띄울 후보. 대표(keep)와 숨길 접수(hide)까지 정해 돌려준다
-  if (x.kind !== 'checkin' || x.mergedInto) return null;
-  const car = carKey(x.carNumber); if (!car || !x.checkin || !x.checkout) return null;
+  if (x.kind !== 'checkin' || x.mergedInto || !x.checkin) return null;
   const t = ms(x.receivedAt);
-  const o = guestAll().filter(c => c.id !== x.id && c.kind === 'checkin' && !c.mergedInto && carKey(c.carNumber) === car && c.checkin === x.checkin && c.checkout === x.checkout
+  const best = guestAll().filter(c => c.id !== x.id && c.kind === 'checkin' && !c.mergedInto && c.checkin === x.checkin
       && (ms(c.receivedAt) < t || (ms(c.receivedAt) === t && c.id < x.id))
-      && !(x.notSame || []).includes(c.id) && !(c.notSame || []).includes(x.id))
-    .sort((a, b) => ms(a.receivedAt) - ms(b.receivedAt))[0];
-  if (!o) return null;
+      && !(x.notSame || []).includes(c.id) && !(c.notSame || []).includes(x.id) && sameFields(x, c).length)
+    .map(c => ({ c, f: sameFields(x, c) }))
+    .sort((a, b) => b.f.length - a.f.length || ms(a.c.receivedAt) - ms(b.c.receivedAt))[0];   // 겹치는 항목이 많은 짝 먼저, 같으면 먼저 온 접수
+  if (!best) return null;
+  const o = best.c, fields = best.f;
   const xr = x.rooms || [], or = o.rooms || [];
   const xk = mergedKids(x).length, ok = mergedKids(o).length;
   let keep = o, hide = x;   // 기본: 먼저 온 접수가 대표
@@ -1710,13 +1724,13 @@ function mergePair(x) {   // x(늦은 접수)에 띄울 후보. 대표(keep)와 
   let block = '';
   if (xr.length && or.length && !sameRooms([...xr].sort(), [...or].sort())) block = `객실이 서로 달라요(${xr.join(', ')} / ${or.join(', ')}). 객실 2개 예약이면 "별도 예약"을 눌러 주세요. 같은 예약이면 한쪽 객실을 먼저 정리해 주세요.`;
   else if (mergedKids(hide).length || ((hide.rooms || []).length && !(keep.rooms || []).length)) block = '이미 합친 기록이 얽혀 있어 합칠 수 없어요. 점장에게 합치기 해제를 요청해 주세요.';
-  return { other: o, keep, hide, block };
+  return { other: o, keep, hide, block, fields };
 }
 function mergeAsk(x) {
   const m = mergePair(x); if (!m) return '';
   const busy = state.busy.has('m:' + x.id) ? ' busy' : '', a = m.other, id = esc(x.id), oid = esc(a.id);
-  const who = o => `${esc(o.guestName || '이름 없음')}`;
-  return `<div class="gmerge" role="group" aria-label="같은 예약 확인"><p><b>같은 예약인가요?</b> ${who(a)}(${fmtT(ms(a.receivedAt))} 접수)님과 차량번호·일정이 같아요.</p>
+  const who = o => `${esc(o.guestName || '이름 없음')}`, diffOut = (a.checkout || '') !== (x.checkout || '');
+  return `<div class="gmerge" role="group" aria-label="같은 예약 확인"><p><b>같은 예약인가요?</b> ${who(a)}(${fmtT(ms(a.receivedAt))} 접수)님과 <b>${m.fields.map(f => SAME_LABEL[f]).join('·')}</b>이(가) 같아요.${m.fields.length === 1 && m.fields[0] === 'name' ? ' 이름만 같아서 동명이인일 수 있어요.' : ''}${diffOut ? ` 체크아웃일은 달라요(${esc(a.checkout || '-')} / ${esc(x.checkout || '-')}).` : ''}</p>
     ${m.block ? `<p>${esc(m.block)}</p>` : '<p>예약 내역을 확인한 뒤, 같은 예약이면 <b>예약자</b>를 골라 주세요. 객실을 2개 잡았다면 "별도 예약"입니다.</p>'}
     <div class="rrow">${m.block ? '' : `<button class="mini-btn${busy}" data-mjoin="${id}" data-other="${oid}" data-booker="${oid}">예약자: ${who(a)}</button><button class="mini-btn${busy}" data-mjoin="${id}" data-other="${oid}" data-booker="${id}">예약자: ${who(x)}</button>`}
     <button class="mini-btn${busy}" data-msep="${id}" data-other="${oid}">별도 예약</button></div></div>`;
@@ -1733,7 +1747,7 @@ function mergedBlock(x) {
   if (!kids.length && !own.length) return '';
   const label = { merge: '합침', unmerge: '합치기 해제', separate: '별도 예약으로 표시' };
   const logs = [x, ...kids].flatMap(o => (o.mergeLog || []).map(e => ({ ...e, owner: o }))).sort((a, b) => ms(a.at) - ms(b.at));
-  const orig = o => [o.guestName || '이름 없음', `${fmtT(ms(o.receivedAt))} 접수`, o.phone, o.carNumber, o.arrivalTime && `도착 ${o.arrivalTime}`, o.totalGuests && `${o.totalGuests}명`, `객실 ${(o.rooms || []).join(', ') || '없음'}`, o.checked ? `확인 ${o.checkedByName || ''} ${fmtT(ms(o.checkedAt))}` : '확인 전'].filter(Boolean).map(esc).join(' · ');
+  const orig = o => [o.guestName || '이름 없음', `${fmtT(ms(o.receivedAt))} 접수`, o.phone, o.carNumber, o.checkout && `체크아웃 ${o.checkout}`, o.arrivalTime && `도착 ${o.arrivalTime}`, o.totalGuests && `${o.totalGuests}명`, `객실 ${(o.rooms || []).join(', ') || '없음'}`, o.checked ? `확인 ${o.checkedByName || ''} ${fmtT(ms(o.checkedAt))}` : '확인 전'].filter(Boolean).map(esc).join(' · ');
   return `<details class="gmerged"><summary>${kids.length ? `합치기 전 기록 ${kids.length + 1}건` : `예약 묶음 이력 ${logs.length}건`}</summary>
     ${kids.length ? `<ul>${[x, ...kids].map(o => `<li>${orig(o)}</li>`).join('')}</ul>` : ''}
     ${logs.length ? `<ul>${logs.map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(label[e.action] || e.action)} (${esc(e.owner.guestName || '')} ↔ ${esc(guestById(e.other)?.guestName || '다른 접수')})</li>`).join('')}</ul>` : ''}

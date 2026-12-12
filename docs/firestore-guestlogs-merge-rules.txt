@@ -72,7 +72,7 @@ match /guestLogs/{id} {
       && resource.data.get('mergedInto', '') == ''
       && nx().mergedInto is string && nx().mergedInto != '' && nx().mergedInto != id
       && target().kind == 'checkin' && target().get('mergedInto', '') == ''
-      && target().checkin == resource.data.checkin && target().checkout == resource.data.checkout
+      && target().checkin == resource.data.checkin   // 2026-12-12: 체크아웃일은 달라도 합칠 수 있다(체크인일만 같으면)
       && (resource.data.get('rooms', []).size() == 0 || target().get('rooms', []).hasOnly(resource.data.rooms) && resource.data.rooms.hasOnly(target().get('rooms', [])))
       && (nx().mergedBooker == id || nx().mergedBooker == nx().mergedInto)
       && mergeLogOk('merge', nx().mergedInto);
