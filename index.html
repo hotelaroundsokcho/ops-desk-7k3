@@ -1088,9 +1088,21 @@ function detailHtml(r) {
 }
 /* ───────── 날짜별 보기: 체크인일/접수일 × 일/월/연 ─────────
    - 고른 기간을 한 번 조회한다(단일 필드 범위 조회라 복합 색인 불필요). 실시간 목록에 있는 건은 최신 값으로 덮어 보여 준다.
-   - 최대 DATE_MAX건. 넘으면 잘렸다는 사실을 화면에 알린다. */
+   - 최대 DATE_MAX건. 넘으면 잘렸다는 사실을 화면에 알린다.
+   - 2026-12-13 보스 요청: 최근 건이 맨 위. 날짜 묶음은 최신 날짜부터, 같은 날 안에서는 접수가 늦은 건부터.
+     접수 순서는 호텔스토리 접수번호(H+YYMMDD+일련번호)로 정한다. 실데이터 1,110건에서 첫 메일 시각(firstEventAt) 순서와 100% 일치했고,
+     수집기 가동 전 예약(preexisting 36건)은 firstEventAt이 변경·취소 메일 시각이라 오히려 틀리기 때문이다.
+     날짜 값이 비어 있는 건은 맨 아래로 보낸다(12/13 기준 실데이터에는 0건). */
 const DATE_MAX = 3000, DATE_PAGE = 200;
 const DATE_BASIS = { checkIn: '체크인일', receiptDate: '접수일' };
+const rcptKey = x => `${x.receiptDate || ''}|${String(x.receiptNo || x.id || '')}`;   // 접수일 → 접수번호. 문자열 비교로 최근 접수가 큼
+function newestFirst(field) {
+  return (a, b) => {
+    const av = String(a[field] || ''), bv = String(b[field] || '');
+    if (!av !== !bv) return av ? -1 : 1;   // 날짜가 빈 건은 맨 아래
+    return bv.localeCompare(av) || rcptKey(b).localeCompare(rcptKey(a)) || String(b.id).localeCompare(String(a.id));
+  };
+}
 function resetByDate() { const d = state.byDate; d.seq++; d.rows = null; d.key = ''; d.error = false; d.cut = false; d.show = DATE_PAGE; state.filter.scope = 'pending'; }
 const dateYears = () => { const y = +kstYmd().slice(0, 4); return [y - 1, y, y + 1]; };
 const validDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && dateYears().includes(+v.slice(0, 4)) && ymdAdd(v, 0) === v;
@@ -1150,7 +1162,7 @@ async function loadByDate() {
   const d = state.byDate, r = dateRange(), field = d.basis, seq = ++d.seq;
   d.key = dateKey(); d.rows = null; d.error = false; d.cut = false; d.show = DATE_PAGE; renderList();
   try {
-    const snap = await getDocs(query(collection(db, 'reservations'), where(field, '>=', r.from), where(field, '<', r.to), orderBy(field, 'asc'), limit(DATE_MAX + 1)));
+    const snap = await getDocs(query(collection(db, 'reservations'), where(field, '>=', r.from), where(field, '<', r.to), orderBy(field, 'desc'), limit(DATE_MAX + 1)));
     if (seq !== d.seq) return;   // 그 사이 다른 기간을 골랐거나 로그아웃했으면 버린다
     d.cut = snap.docs.length > DATE_MAX;
     d.rows = snap.docs.slice(0, DATE_MAX).map(x => ({ id: x.id, ...x.data() }));
@@ -1170,11 +1182,11 @@ function renderByDate(box) {
   const inRange = x => x[field] >= r.from && x[field] < r.to;
   const map = new Map(d.rows.map(x => [x.id, x]));
   [...state.list, ...state.pending].forEach(x => { if (map.has(x.id) || inRange(x)) map.set(x.id, x); });
-  let rows = [...map.values()].filter(inRange).sort((a, b) => String(a[field]).localeCompare(String(b[field])) || String(a.id).localeCompare(String(b.id)));
+  let rows = [...map.values()].filter(inRange).sort(newestFirst(field));
   if (f.channel) rows = rows.filter(x => x.channel === f.channel);
   if (q) rows = rows.filter(x => [x.id, x.guestName, x.channelResNo, x.resNo].some(v => String(v || '').toLowerCase().includes(q)));
   const canc = rows.filter(x => x.status === 'CANCELLED').length, need = rows.filter(x => x.pmsChecked === false).length;
-  const sum = `<p class="dt-sum" role="status"><b>${esc(r.label)} · ${DATE_BASIS[field]} 기준 ${rows.length}건</b><br>유효 ${rows.length - canc} · 취소 ${canc} · 미반영 ${need}${f.channel || q ? ' (채널·검색 조건 적용)' : ''}${d.cut ? ` · <b>${DATE_MAX}건까지만 불러와 일부가 빠졌습니다. 월 단위로 좁혀 주세요.</b>` : ''}</p>`;
+  const sum = `<p class="dt-sum" role="status"><b>${esc(r.label)} · ${DATE_BASIS[field]} 기준 ${rows.length}건</b><br>유효 ${rows.length - canc} · 취소 ${canc} · 미반영 ${need}${f.channel || q ? ' (채널·검색 조건 적용)' : ''}${d.cut ? ` · <b>최근 ${DATE_MAX}건까지만 불러와 오래된 건이 빠졌습니다. 월 단위로 좁혀 주세요.</b>` : ''}</p>`;
   if (!rows.length) { box.innerHTML = `${alertP}${sum}<div class="empty"><b>조건에 맞는 예약이 없습니다</b>다른 날짜를 고르거나 검색어·채널을 바꿔 보세요.</div>`; return; }
   let last = '', html = '';
   rows.slice(0, d.show).forEach(x => {
