@@ -1,0 +1,26 @@
+// ───── 19시 체크인 미접수 경고 '확인했음' 기록 (2026-12-13 추가) ─────
+// 게시 위치: 운영 규칙의 inqSilenceAcks 블록 뒤, 마지막 match /{document=**} 앞. 다른 규칙은 건드리지 않는다.
+// 공통 함수 isStaff / isAdmin / myName 은 운영 규칙 12~16행에 이미 있다.
+// 문서 하나 = 확인 한 번. 새로 만들기만 가능(고치기 불가), 지우기는 점장만 → 누가 언제 무엇을 확인했는지 그대로 남는다.
+// day 는 확인하는 시점의 운영일(한국 시간 00:00 ~ 다음 날 06:00 사이)만 허용 → 미리 다음 날 경고를 꺼 둘 수 없다.
+// 한계: gap(확인 당시 미접수 수)은 화면이 계산해 보낸 값이라 규칙이 검증하지 못한다(최대 99).
+match /checkinGapAcks/{id} {
+  function cgNx() { return request.resource.data; }
+  function cgDayStart() {
+    return timestamp.date(int(cgNx().day.split('-')[0]), int(cgNx().day.split('-')[1]), int(cgNx().day.split('-')[2])) - duration.value(9, 'h');
+  }
+  allow read: if isStaff();
+  allow create: if isStaff()
+    && cgNx().keys().hasOnly(['day', 'gap', 'detail', 'reason', 'by', 'byName', 'at'])
+    && cgNx().keys().hasAll(['day', 'gap', 'detail', 'reason', 'by', 'byName', 'at'])
+    && cgNx().day is string && cgNx().day.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+    && request.time >= cgDayStart() && request.time < cgDayStart() + duration.value(30, 'h')
+    && cgNx().gap is int && cgNx().gap >= 1 && cgNx().gap <= 99
+    && cgNx().detail is string && cgNx().detail.size() <= 300
+    && cgNx().reason is string && cgNx().reason.size() >= 2 && cgNx().reason.size() <= 200
+    && cgNx().by == request.auth.uid
+    && cgNx().byName == myName()
+    && cgNx().at == request.time;
+  allow update: if false;
+  allow delete: if isAdmin();
+}

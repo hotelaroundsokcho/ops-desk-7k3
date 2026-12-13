@@ -524,6 +524,7 @@ let loTimer = 0;
 let ho = null, hoGen = 0, hoFailed = false, hoSig = '';   // 업무인수인계 모듈 상태
 let wo = null, woGen = 0, woFailed = false, woSig = '';   // 중요업무 모듈 상태
 let tx = null, txGen = 0, txFailed = false, txSig = '';   // 전자세금계산서 모듈 상태(2026-12-04)
+let cg = null, cgGen = 0, cgFailed = false, cgSig = '';   // 19시 체크인 미접수 경고 모듈 상태(2026-12-13)
 I.out = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H9"/><path d="M14 8l4 4-4 4M18 12H9.5"/></svg>';
 I.ext = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>';
 
@@ -608,7 +609,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -624,6 +625,7 @@ function startData() {
   startHandover();
   startWorkOrder();
   startTaxInv();
+  startCheckinGap();
 }
 
 /* ───────── 업무인수인계(별도 파일 handover.js) — 불러오기·실행에 실패해도 예약·문의 기능에는 영향이 없어야 한다 ───────── */
@@ -753,6 +755,33 @@ function renderTaxInv() {
   const p = $('#pane'); if (!p) return;
   if (tx) { try { tx.render(p); return; } catch (e) { console.error('[taxinv] render', e); } }
   p.innerHTML = tx || txFailed ? '<div class="empty"><b>계산서 화면을 불러오지 못했습니다</b>새로고침해 주세요. 예약·문의 화면은 그대로 쓸 수 있습니다.</div>' : '<div class="empty"><b>계산서를 불러오는 중입니다</b></div>';
+}
+
+/* ───────── 19시 체크인 미접수 경고(별도 파일 checkin-gap.js, 2026-12-13) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ─────────
+   오늘 체크인 예약 수와 게스트 체크인 접수 수를 채널별로 비교해 19:00~03:00 상단에 경고. 이름 매칭 없음. 자세한 계산은 checkin-gap.js 머리말. */
+const CG_VER = '20261213';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const cgSafe = (fn, fallback) => { try { return cg ? fn(cg) : fallback; } catch (e) { console.error('[checkin-gap]', e); return fallback; } };
+function startCheckinGap() {
+  const gen = ++cgGen; cgFailed = false;
+  Promise.all([import(`./checkin-gap.js?v=${CG_VER}`), import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js')])
+    .then(([mod, fs]) => {
+      if (gen !== cgGen || !state.staff) return;
+      cg = mod.start({ db, fs, me: () => state.staff, toast, refresh: cgRefresh, collectorOk: () => hbState().ok });
+      renderChrome();
+    })
+    .catch(e => { console.error('[checkin-gap] load', e); if (gen !== cgGen) return; cgFailed = true; renderChrome(); });
+}
+function stopCheckinGap() {
+  cgGen++; const c = cg; cg = null; cgFailed = false; cgSig = '';
+  if (c) { try { c.stop(); } catch (e) { console.error('[checkin-gap] stop', e); } }
+}
+function cgRefresh() {
+  const sig = cgSafe(c => c.banners().join(''), '');
+  if (sig !== cgSig) { cgSig = sig; renderChrome(); }   // 경고 내용이 바뀐 때만 상단을 다시 그림
+}
+function cgBanners() {
+  if (cgFailed) return ['<div class="banner b-warn" role="alert"><div class="grow"><b>체크인 미접수 경고를 불러오지 못했습니다.</b> 새로고침해 주세요. 그동안 퇴근 전에 오늘 예약과 체크인 접수를 직접 대조해 주세요.</div></div>'];
+  return cgSafe(c => c.banners(), []);
 }
 
 /* ───────── 알림 엔진 ───────── */
@@ -986,6 +1015,7 @@ function renderChrome() {
     const oldest = Math.min(...state.signups.map(r => ms(r.createdAt) || Date.now())), late = Date.now() - oldest > 864e5;
     b.push(`<div class="banner ${late ? 'b-bad' : 'b-warn'}" role="alert">${I.people}<div class="grow"><b>직원 가입 신청 ${state.signups.length}건</b>이 승인을 기다립니다.${late ? ' 가장 오래된 신청이 하루를 넘었습니다.' : ''}</div><button data-act="tab" data-tab="acc">확인</button></div>`);
   }
+  b.push(...cgBanners());
   b.push(...iqBanners());
   b.push(...hoSafe(h => h.banners(), []));
   b.push(...woSafe(w => w.banners(), []));
@@ -2295,6 +2325,10 @@ document.addEventListener('click', async e => {
   else if (a === 'iqdone') iqSetDone(d.id, d.v === '1');
   else if (a === 'unpack') unpAck(d.id);
   else if (a === 'silack') silAck(d.id);
+  else if (a === 'cgrsv') {   // 미접수 경고 → 예약 탭 '날짜별'·체크인일·그 날짜
+    const b = state.byDate; state.tab = 'rsv'; state.filter.scope = 'date'; b.basis = 'checkIn'; b.unit = 'day'; b.day = /^\d{4}-\d{2}-\d{2}$/.test(d.day || '') ? d.day : kstYmd(); b.key = '';
+    renderChrome(); renderPane();
+  }
   else if (a === 'iqscope') { state.inqFilter.scope = d.v; renderInq(); }
   else if (a === 'iqch') { state.inqFilter.channel = d.v; renderInq(); }
   else if (a === 'iqfull') { state.inqFull.has(d.id) ? state.inqFull.delete(d.id) : state.inqFull.add(d.id); renderInq(); }
