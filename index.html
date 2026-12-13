@@ -18,7 +18,7 @@
   --sea:#1D6B80; --sea-d:#154F5F; --sea-t:#DCEBF0; --on-sea:#FFFFFF;
   --amber:#F2A33A; --amber-t:#FCEFD8; --amber-ink:#7C4A05;
   --glass:#3E9A82; --glass-t:#DDF1EA; --glass-ink:#1E6A57;
-  --navy:#1F3A68; --navy-t:#E4EAF5; --navy-ink:#1F3A68; --navy-ink2:#3A5584; --navy-line:#1F3A68;   /* 객실키 발급(2026-12-13 보스: 감색) */
+  --key:#FFE135; --key-t:#FFF5BF; --key-ink:#5A4800; --key-ink2:#6B5A10; --key-line:#A88900; --key-check:#3D3100;   /* 객실키 발급(2026-12-13 보스: 바나나색) */
   --rust:#C2453B; --rust-t:#F9E4E1; --rust-ink:#A3342B; --on-rust:#FFFFFF;
   --wash:rgba(255,255,255,.92); --wash2:rgba(29,107,128,.10);
   --sh-s:0 1px 2px rgba(15,36,48,.05),0 10px 28px -14px rgba(15,36,48,.20);
@@ -33,7 +33,7 @@
   --sea:#6FBBD0; --sea-d:#A6D9E7; --sea-t:#173845; --on-sea:#06202A;
   --amber:#F5B14F; --amber-t:#3B2E17; --amber-ink:#F7CC8A;
   --glass:#5FC0A3; --glass-t:#173A31; --glass-ink:#8FDBC3;
-  --navy:#3A5FA6; --navy-t:#1A2B4C; --navy-ink:#BFD0F2; --navy-ink2:#9FB4DE; --navy-line:#5E82C8;
+  --key:#FFE135; --key-t:#3A3412; --key-ink:#FFE98A; --key-ink2:#E6D27A; --key-line:#FFE135; --key-check:#2B2300;
   --rust:#EF8A80; --rust-t:#3F2220; --rust-ink:#F4A9A1; --on-rust:#2A0F0D;
   --wash:rgba(70,130,155,.20); --wash2:rgba(111,187,208,.10);
   --sh-s:0 1px 2px rgba(0,0,0,.30),0 10px 28px -14px rgba(0,0,0,.55);
@@ -239,12 +239,13 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true] b{color:var(--glass-ink)}
 .chk[aria-disabled=true]{cursor:default}
 .gcard .chk.noroom{opacity:.62}
-/* 객실키 발급 버튼: 발급 대기·발급 완료 모두 감색(2026-12-13). 글자 대비 AA(밝은 9.3:1 / 어두운 9.0:1), 테두리 3:1 이상 */
-.gcard .chk.key.ready,.gcard .chk.key[aria-checked=true]{background:var(--navy-t);box-shadow:inset 0 0 0 1.5px var(--navy-line)}
-.gcard .chk.key.ready .box{border-color:var(--navy-line);background:var(--surface)}
-.gcard .chk.key[aria-checked=true] .box{background:var(--navy);border-color:var(--navy)}
-.gcard .chk.key.ready b,.gcard .chk.key[aria-checked=true] b{color:var(--navy-ink)}
-.gcard .chk.key.ready small,.gcard .chk.key[aria-checked=true] small{color:var(--navy-ink2);opacity:1}
+/* 객실키 발급 버튼: 발급 대기·발급 완료 모두 바나나색(2026-12-13, 감색에서 변경). 글자 대비 AA(밝은 8.1:1 / 어두운 10.3:1), 테두리 3:1 이상, 체크 표시는 진한 색(흰 체크는 노랑 위에서 안 보임) */
+.gcard .chk.key.ready,.gcard .chk.key[aria-checked=true]{background:var(--key-t);box-shadow:inset 0 0 0 1.5px var(--key-line)}
+.gcard .chk.key.ready .box{border-color:var(--key-line);background:var(--surface)}
+.gcard .chk.key[aria-checked=true] .box{background:var(--key);border-color:var(--key-line)}
+.gcard .chk.key[aria-checked=true] .box svg{stroke:var(--key-check)}
+.gcard .chk.key.ready b,.gcard .chk.key[aria-checked=true] b{color:var(--key-ink)}
+.gcard .chk.key.ready small,.gcard .chk.key[aria-checked=true] small{color:var(--key-ink2);opacity:1}
 .khist{margin-top:6px;font-size:12.5px;color:var(--ink2)} .khist summary{cursor:pointer} .khist ul{margin:4px 0 0;padding-left:18px}
 .kroom{font:600 19px/1.25 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .kday{margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--ink2)}
