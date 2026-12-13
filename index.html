@@ -239,6 +239,7 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .gcard .chk.noroom{opacity:.62}
 .gcard .chk.key.ready{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)}
 .gcard .chk.key.ready .box{border-color:var(--amber)} .gcard .chk.key.ready b,.gcard .chk.key.ready small{color:var(--amber-ink)}
+.khist{margin-top:6px;font-size:12.5px;color:var(--ink2)} .khist summary{cursor:pointer} .khist ul{margin:4px 0 0;padding-left:18px}
 .kroom{font:600 19px/1.25 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .kday{margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--ink2)}
 .ksum{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 12px;font-size:14px}
@@ -1954,10 +1955,10 @@ function renderGuest() {
     note = noteP(`오늘(${esc(fmtD(today))}) 접수 ${src.length}건 · 실시간${cut ? ` (최근 ${GUEST_LIVE_MAX}건까지만 표시)` : ''} · 다른 날짜는 캘린더에서 고르세요.`);
     empty = `<div class="empty"><b>오늘은 아직 ${kindLabel}접수가 없습니다</b>게스트가 폼을 제출하면 바로 여기에 나타납니다. 지난 접수는 캘린더에서 날짜를 고르세요.</div>`;
   }
-  const nKey = src.filter(x => keyDone(x) && (f === 'all' || f === 'checkin')).length;   // 객실키 발급까지 끝난 접수는 이 화면에서 빠지고 '객실키발급현황'으로 간다
-  if (nKey) note += noteP(`객실키 발급을 마친 ${nKey}건은 <button class="mini-btn" data-act="tab" data-tab="key">객실키발급현황</button>에서 볼 수 있습니다.`);
-  const L = src.filter(x => (f === 'all' || x.kind === f) && !keyDone(x) && !(guestHidden(x) && src.some(p => p.id === x.mergedInto)));   // 대표가 이 화면에 있을 때만 숨김
-  if (!L.length && nKey) empty = `<div class="empty"><b>확인할 접수를 모두 마쳤습니다</b>객실키 발급까지 끝난 접수는 "객실키발급현황"에 있습니다.</div>`;
+  // 2026-12-13 보스 요청: 객실키 발급을 마친 접수도 이 화면에 그대로 남는다(발급자·시각 표시). 기간별 모아 보기는 '객실키발급현황'에서.
+  const nKey = src.filter(x => keyDone(x) && !x.mergedInto && (f === 'all' || f === 'checkin')).length;
+  if (nKey) note += noteP(`이 목록에서 객실키 발급을 마친 접수 ${nKey}건 · <button class="mini-btn" data-act="tab" data-tab="key">객실키발급현황 보기</button>`);
+  const L = src.filter(x => (f === 'all' || x.kind === f) && !(guestHidden(x) && src.some(p => p.id === x.mergedInto)));   // 대표가 이 화면에 있을 때만 숨김
   p.innerHTML = `${tools}${note}${L.length ? `<div class="list">${L.map(guestCard).join('')}</div>` : empty}`;
   bindGuest();
 }
@@ -1987,41 +1988,59 @@ function bindGuest() {
   }; });
 }
 /* ───────── 객실키 발급 (2026-12-12 보스 요청) ─────────
-   흐름: 접수 도착 → 담당자 객실 입력·저장 → 담당자 확인(checked) → 객실키 발급 후 '발급' 체크(keyIssued) → 접수가 '객실키발급현황'으로 이동.
-   - 발급 체크는 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만 가능하다. 발급·취소 모두 직원 누구나(2026-12-12 보스 결정). 취소는 누가·언제 했는지 keyCancelBy 에 남는다.
+   흐름: 접수 도착 → 담당자 객실 입력·저장 → 담당자 확인(checked) → 객실키 발급 체크 → "1019호 객실키 발급이 확실합니까?" 확인 → 카드에 '발급자 · 시각 객실키 발급 완료' 표시.
+   - 2026-12-13 보스 요청: 발급해도 체크인 화면에서 빠지지 않는다(예전엔 '객실키발급현황'으로 옮겨졌음). 현황 화면은 그대로 두고 링크로 들어간다.
+   - 발급 체크는 담당자 확인이 끝나고 객실이 저장된 체크인 접수에만 가능하다. 발급은 직원 누구나.
+   - 발급 취소는 발급한 직원 본인 또는 점장만(2026-12-13, 12-12의 '누구나'에서 좁힘). 발급·취소마다 keyLog 에 누가·언제·무엇을·어느 객실을 1건씩 붙인다(최근 30건, 규칙으로 강제).
    - 발급하는 순간의 객실을 keyRooms 에 복사해 둔다(나중에 객실이 바뀌어도 '무슨 객실의 키를 줬는지'가 남는다). Firestore 규칙이 같은 값인지 검사한다.
    - 발급이 끝난 접수는 객실 수정·확인 해제·합치기가 막힌다(규칙에서도 검사). 고치려면 발급을 먼저 취소한다.
    - 현황 조회: 체크인일 또는 발급일 기준 × 일/월/연. 단일 필드 범위 조회라 복합 색인이 필요 없다. 기록은 접수 보관 기간(90일)만 남는다. */
 const KEY_MAX = 1500;
 const keyDone = x => x.kind === 'checkin' && !!x.keyIssued;
 const keyReady = x => x.kind === 'checkin' && !!x.checked && (x.rooms || []).length > 0 && !x.keyIssued && !x.mergedInto;
+const KEY_LOG_MAX = 30;
+const keyRoomsOf = x => (x.keyRooms && x.keyRooms.length ? x.keyRooms : x.rooms) || [];
+const keyRoomLabel = rooms => rooms.map(r => r + '호').join(', ');
+const keyCanUndo = x => !!x.keyIssued && !!state.staff && (state.staff.role === 'admin' || x.keyIssuedBy === state.staff.uid);   // 발급한 본인 또는 점장
+function keyHist(x) {
+  const log = x.keyLog || [];
+  if (!log.length) return '';
+  const lab = { issue: '발급', cancel: '발급 취소' };
+  return `<details class="khist"><summary>객실키 이력 ${log.length}건</summary><ul>${[...log].reverse().map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(lab[e.action] || e.action)}${(e.rooms || []).length ? ` (${esc(keyRoomLabel(e.rooms))})` : ''}</li>`).join('')}</ul></details>`;
+}
 function keyChkHtml(x) {
   const done = !!x.keyIssued, ready = keyReady(x), busy = state.busy.has('k:' + x.id);
-  if (!done && !ready && x.checked && !(x.rooms || []).length) return '';   // 객실 없이 확인한 예외 건(중복 접수 등)은 발급 대상이 아니다
+  if (!done && !ready && x.checked && !(x.rooms || []).length) return keyHist(x);   // 객실 없이 확인한 예외 건(중복 접수 등)은 발급 대상이 아니다
   const hint = !x.checked ? '담당자 확인 후 누를 수 있어요' : '객실키를 발급했으면 눌러 주세요';
-  const canToggle = done || ready;
-  return `<button class="chk key${ready ? ' ready' : ''}${!done && !ready ? ' noroom' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gkey="${esc(x.id)}">
-      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(x.keyIssuedByName || '')}</b><small>${fmtT(ms(x.keyIssuedAt))} 객실키 발급 완료</small>` : `<b>객실키 발급</b><small>${hint}</small>`}</span></button>`;
+  const canToggle = ready || (done && keyCanUndo(x));
+  const doneTxt = `<b>${esc(x.keyIssuedByName || '')}</b><small>${fmtT(ms(x.keyIssuedAt) || Date.now())} 객실키 발급 완료${keyRoomsOf(x).length ? ` · ${esc(keyRoomLabel(keyRoomsOf(x)))}` : ''}</small>`;
+  return `<button class="chk key${ready ? ' ready' : ''}${!done && !ready ? ' noroom' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gkey="${esc(x.id)}"${done ? ` title="${keyCanUndo(x) ? '잘못 눌렀다면 다시 눌러 발급을 취소할 수 있어요' : '발급 취소는 발급한 직원이나 점장만 할 수 있어요'}"` : ''}>
+      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? doneTxt : `<b>객실키 발급</b><small>${hint}</small>`}</span></button>${keyHist(x)}`;
 }
 async function toggleKey(id) {
   const bk = 'k:' + id; if (state.busy.has(bk)) return;
   const r = [...state.guest, ...(state.guestDayRows || []), ...(state.keyView.rows || [])].find(x => x.id === id); if (!r) return;
   const u = state.staff; if (!u) return;
   const want = !r.keyIssued;
+  const rooms = want ? [...(r.rooms || [])] : [...(r.keyRooms || [])], roomTxt = keyRoomLabel(keyRoomsOf(r));
   if (want) {
     if (!keyReady(r)) return toast(!r.checked ? '담당자 확인을 먼저 눌러 주세요.' : '객실을 먼저 입력해 주세요.');
-    if (!confirm(`객실 ${r.rooms.join(', ')} 객실키를 발급 완료로 기록할까요?\n\n기록하면 "객실키발급현황"으로 옮겨집니다. 잘못 눌렀으면 그곳에서 취소할 수 있습니다.`)) return;
+    if (!confirm(`${roomTxt} 객실키 발급이 확실합니까?\n\n${r.guestName || '이름 없음'}님 · 확인을 누르면 내 이름과 지금 시각으로 기록됩니다.`)) return;
   } else {
-    if (!confirm('객실키 발급 기록을 취소하면 체크인 화면의 "발급 대기"로 돌아갑니다. 누가 취소했는지는 기록에 남습니다. 취소할까요?')) return;
+    if (!keyCanUndo(r)) return toast(`발급 취소는 발급한 직원(${r.keyIssuedByName || '알 수 없음'})이나 점장만 할 수 있어요.`);
+    if (!confirm(`${roomTxt} 객실키 발급을 취소할까요?\n\n잘못 누른 경우에만 취소해 주세요. 취소한 사람과 시각은 이력에 남습니다.`)) return;
   }
-  const data = want ? { keyIssued: true, keyIssuedBy: u.uid, keyIssuedByName: u.name || '', keyIssuedAt: serverTimestamp(), keyRooms: [...r.rooms] }
-    : { keyIssued: false, keyIssuedBy: null, keyIssuedByName: null, keyIssuedAt: null, keyRooms: [], keyCancelBy: u.uid, keyCancelByName: u.name || '', keyCancelAt: serverTimestamp() };
+  const log0 = r.keyLog || [];
+  const entry = { uid: u.uid, name: u.name || '', at: new Date(), action: want ? 'issue' : 'cancel', rooms };
+  const keyLog = [...(log0.length >= KEY_LOG_MAX ? log0.slice(1) : log0), entry];
+  const data = want ? { keyIssued: true, keyIssuedBy: u.uid, keyIssuedByName: u.name || '', keyIssuedAt: serverTimestamp(), keyRooms: rooms, keyLog }
+    : { keyIssued: false, keyIssuedBy: null, keyIssuedByName: null, keyIssuedAt: null, keyRooms: [], keyCancelBy: u.uid, keyCancelByName: u.name || '', keyCancelAt: serverTimestamp(), keyLog };
   state.busy.add(bk); guestRender(); keyRender(true);
   try {
     await updateDoc(doc(db, 'guestLogs', id), data);
     const patch = x => { if (x.id === id) Object.assign(x, data, want ? { keyIssuedAt: new Date() } : { keyCancelAt: new Date() }); };
     (state.guestDayRows || []).forEach(patch); (state.keyView.rows || []).forEach(patch);   // 한 번 불러온 목록은 직접 맞춘다(실시간 목록은 구독이 갱신)
-    toast(want ? '객실키 발급을 기록했습니다. 객실키발급현황으로 옮겼어요.' : '발급 기록을 취소했습니다.');
+    toast(want ? `${roomTxt} 객실키 발급이 완료되었습니다.` : `${roomTxt} 객실키 발급을 취소했습니다.`);
   } catch (e) {
     console.error('[guestKey]', e);
     toast(e.code === 'permission-denied' ? '저장하지 못했습니다. 객실이 방금 바뀌었거나 다른 직원이 먼저 처리했을 수 있어요. 목록을 새로 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없습니다.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
@@ -2098,7 +2117,7 @@ function keyCard(x) {
   const busy = state.busy.has('k:' + x.id) ? ' busy' : '';
   return `<article class="card gcard" style="margin:0"><div class="l1" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><span class="kroom">${rooms.length ? rooms.map(r => esc(r) + '호').join(' · ') : '객실 없음'}</span><span style="font-size:14.5px">${who}</span><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${esc(x.keyIssuedByName || '')} · ${fmtT(t)} 발급</span></div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}</span>${x.carNumber ? `<span>차량 ${esc(x.carNumber)}</span>` : ''}${x.arrivalTime ? `<span>도착 ${esc(x.arrivalTime)}</span>` : ''}${keyPhones(x, mn)}</div>
-    <div class="rrow" style="margin-top:8px"><button class="mini-btn${busy}" data-kundo="${esc(x.id)}">발급 취소</button></div></article>`;
+    <div class="rrow" style="margin-top:8px">${keyCanUndo(x) ? `<button class="mini-btn${busy}" data-kundo="${esc(x.id)}">발급 취소</button>` : '<small style="color:var(--ink2)">발급 취소는 발급한 직원이나 점장만 할 수 있어요</small>'}</div>${keyHist(x)}</article>`;
 }
 function keyToolsHtml() {
   const k = keyV(), y = +k.day.slice(0, 4), m = +k.day.slice(5, 7), years = dateYears();
