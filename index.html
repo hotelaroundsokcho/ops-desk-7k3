@@ -589,6 +589,7 @@ function mountGate() {
     ensureAudio(); chime('new');
     try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch { }
     requestWake(); state.started = true; mountMain();
+    cgSafe(c => c.evaluate(), null);   // 근무 시작 직후 19시 이후라면 비상알림을 바로 판정
   };
   $('#lo').onclick = () => signOut(auth);
 }
@@ -759,14 +760,14 @@ function renderTaxInv() {
 
 /* ───────── 19시 체크인 미접수 경고(별도 파일 checkin-gap.js, 2026-12-13) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ─────────
    오늘 체크인 예약 수와 게스트 체크인 접수 수를 채널별로 비교해 19:00~03:00 상단에 경고. 이름 매칭 없음. 자세한 계산은 checkin-gap.js 머리말. */
-const CG_VER = '20261213';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const CG_VER = '20261213c';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const cgSafe = (fn, fallback) => { try { return cg ? fn(cg) : fallback; } catch (e) { console.error('[checkin-gap]', e); return fallback; } };
 function startCheckinGap() {
   const gen = ++cgGen; cgFailed = false;
   Promise.all([import(`./checkin-gap.js?v=${CG_VER}`), import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js')])
     .then(([mod, fs]) => {
       if (gen !== cgGen || !state.staff) return;
-      cg = mod.start({ db, fs, me: () => state.staff, toast, refresh: cgRefresh, collectorOk: () => hbState().ok });
+      cg = mod.start({ db, fs, me: () => state.staff, toast, refresh: cgRefresh, collectorOk: () => hbState().ok, ready: () => state.started, fx: () => { chime('urgent'); sweep(); } });
       renderChrome();
     })
     .catch(e => { console.error('[checkin-gap] load', e); if (gen !== cgGen) return; cgFailed = true; renderChrome(); });

@@ -11,6 +11,9 @@
  * 운영일: 한국 시간 03:00 에 바뀐다(00~03시 늦은 도착 접수도 전날 체크인으로 센다). 경고는 19:00~다음 날 03:00 에만 보인다.
  * 확인 기록: checkinGapAcks/{자동 id} 에 새 문서로만 쌓는다(수정·삭제 불가, 점장만 삭제). 규칙: docs/firestore-checkin-gap-acks-rules.txt
  *   확인하면 경고가 사라지지 않고 회색 한 줄(누가·몇 시·사유)로 남는다. 확인한 건수보다 미접수가 늘면 다시 빨간색.
+ * 비상알림(2026-12-13 보스 요청): 19:00 이후 콘솔이 열려 있는 기기에서 미접수가 있고 아직 '확인했음' 기록이 없으면 화면을 덮는 창을 띄운다(소리·진동·화면이 가려져 있으면 브라우저 알림).
+ *   기기별(localStorage, 운영일 단위)로 한 번 띄우고, 창을 닫으면 30분 뒤 1회만 다시 띄운다. 미접수가 늘면 즉시 다시 띄운다. 누군가 확인 기록을 남기면 모든 기기에서 닫힌다.
+ *   창은 Esc·바깥 클릭으로 닫히지 않는다(작은 '30분 뒤 다시 알림' 버튼으로만 닫힘). 잠금·백그라운드 모바일은 타이머가 멈추므로 화면을 다시 켜는 순간(visibilitychange)에 판정한다.
  * 실패 대비: 구독 오류 → '계산하지 못함' 경고로 표시(조용히 0으로 보이지 않게). 예약 수집이 멈췄으면 문구에 함께 알린다.
  * index.html 이 로그인 뒤 동적으로 불러온다. 이 파일이 없거나 오류여도 다른 기능은 그대로 동작해야 한다(import 문 없음, Firestore 함수는 주입).
  * 클릭 속성은 data-cg 만 쓴다(index.html 의 data-act 와 분리). '오늘 예약 보기'만 index.html 의 data-act="cgrsv" 를 쓴다.
@@ -90,6 +93,21 @@ export function validateReason(t) {
   return '';
 }
 
+/** 비상알림을 띄울지 판정(순수 함수).
+ *  rec: 이 기기의 오늘 기록 {shownAt, dismissedAt, gap, reshown} (없으면 null).
+ *  반환: 'show' | 'none'. 창을 닫아야 하는 경우(확인됨·미접수 0·시간대 밖)는 stateKind 로 호출 쪽이 처리한다. */
+export const REMIND_MIN = 30;
+export function decideEmergency({ inWin, stateKind, gap, rec, now }) {
+  if (!inWin || stateKind !== 'open' || !(gap > 0)) return 'none';
+  if (!rec || !rec.shownAt) return 'show';
+  if (gap > (rec.gap || 0)) return 'show';                                   // 미접수가 늘면 즉시
+  if (rec.dismissedAt && !rec.reshown && now - rec.dismissedAt >= REMIND_MIN * 60000) return 'show';   // 닫은 뒤 30분, 1회만
+  return 'none';
+}
+const REC_KEY = day => 'cgEmg:' + day;
+const recGet = day => { try { return JSON.parse(localStorage.getItem(REC_KEY(day)) || 'null'); } catch { return null; } };
+const recSet = (day, r) => { try { localStorage.setItem(REC_KEY(day), JSON.stringify(r)); } catch { } };
+
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5M12 17.5v.01"/></svg>';
 const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const QUICK = ['게스트에게 연락함, 도착 후 접수 예정', '늦은 도착 예정(예약 메모 확인)', '노쇼 예상', '채널을 잘못 고른 접수 확인함', '직접 대면 체크인 처리함'];
@@ -114,6 +132,21 @@ dialog.cg-dlg{width:min(520px,calc(100% - 24px));max-height:calc(100% - 24px);pa
 .banner.cg.cg-new{animation:cg-in .5s ease-out}
 @keyframes cg-in{from{transform:translateY(-6px);opacity:.3}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.banner.cg.cg-new{animation:none}}
+dialog.cg-emg{width:min(480px,calc(100% - 24px));max-height:calc(100% - 24px);padding:26px 24px 20px;border:0;border-radius:24px;background:var(--surface);color:var(--ink);box-shadow:0 0 0 3px var(--rust),0 24px 70px rgba(0,0,0,.5)}
+dialog.cg-emg::backdrop{background:rgba(120,20,14,.55);backdrop-filter:blur(3px)}
+.cg-emg .cg-eh{display:flex;gap:12px;align-items:center;color:var(--rust-ink)}
+.cg-emg .cg-eh svg{width:30px;height:30px;flex:none}
+.cg-emg h2{font:700 21px/1.3 var(--disp);margin:0}
+.cg-emg .cg-en{font:700 56px/1 var(--disp);color:var(--rust);margin:14px 0 4px;font-variant-numeric:tabular-nums}
+.cg-emg p{margin:6px 0;font-size:14.5px;line-height:1.5}
+.cg-emg .cg-es{color:var(--ink2);font-size:13.5px}
+.cg-emg .cg-act{flex-direction:column;align-items:stretch;gap:10px;margin-top:16px}
+.cg-emg .cg-b.big{background:var(--rust);color:var(--on-rust);min-height:52px;font-size:16px}
+.cg-emg .cg-later{align-self:center;min-height:36px;padding:0 14px;border:0;background:transparent;color:var(--ink2);font-size:13px;text-decoration:underline}
+.cg-emg:not([open]){display:none}
+.cg-emg[open]{animation:cg-pop .35s ease-out}
+@keyframes cg-pop{from{transform:scale(.96);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.cg-emg[open]{animation:none}}
 `;
 
 /**
@@ -124,18 +157,23 @@ dialog.cg-dlg{width:min(520px,calc(100% - 24px));max-height:calc(100% - 24px);pa
  * @param {(msg:string, ms?:number) => void} ctx.toast
  * @param {() => void} ctx.refresh  콘솔 상단 경고 다시 그리기
  * @param {() => boolean} ctx.collectorOk  예약 수집기 정상 여부(hbState().ok)
+ * @param {() => boolean} [ctx.ready]  콘솔 본 화면이 열렸는가(근무 시작 버튼을 누른 뒤). 비상알림은 이때부터만.
+ * @param {() => void} [ctx.fx]  비상알림 효과음·화면 반짝임(콘솔의 chime('urgent')·sweep). 없으면 소리 없이 창만.
  * @param {() => number} [ctx.now]  시험용 현재 시각
  */
 export function start(ctx) {
   const { db, fs, toast } = ctx;
   const now = () => (ctx.now ? ctx.now() : Date.now());
-  const S = { day: '', rsv: null, gl: null, acks: [], acksLoaded: false, err: {}, busy: false, shownOpen: false };
+  const S = { day: '', rsv: null, gl: null, acks: [], acksLoaded: false, err: {}, busy: false, shownOpen: false, saved: false };
   let unsubs = [], dead = false;
 
   const style = document.createElement('style'); style.id = 'cg-style'; style.textContent = CSS; document.head.appendChild(style);
   const dlg = document.createElement('dialog'); dlg.className = 'cg-dlg'; dlg.setAttribute('aria-label', '체크인 미접수 확인'); document.body.appendChild(dlg);
 
-  const safeRefresh = () => { if (dead) return; try { ctx.refresh(); } catch (e) { console.error('[checkin-gap] refresh', e); } };
+  const emg = document.createElement('dialog'); emg.className = 'cg-emg'; emg.setAttribute('role', 'alertdialog'); emg.setAttribute('aria-labelledby', 'cg-emg-t'); document.body.appendChild(emg);
+  emg.addEventListener('cancel', e => e.preventDefault());   // Esc 로 닫지 않는다
+
+  const safeRefresh = () => { if (dead) return; try { ctx.refresh(); } catch (e) { console.error('[checkin-gap] refresh', e); } try { evalEmg(); } catch (e) { console.error('[checkin-gap] emergency', e); } };
   const fail = key => e => { console.error('[checkin-gap]', key, e); S.err[key] = true; safeRefresh(); };
   const read = d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id });
 
@@ -159,9 +197,54 @@ export function start(ctx) {
     if (dead) return;
     if (opDay(now()) !== S.day) { subscribe(); safeRefresh(); return; }
     const w = inWindow(now()); if (w !== lastWin) { lastWin = w; safeRefresh(); }
+    evalEmg();
   }, 30000);
+  const onVis = () => { if (!document.hidden) evalEmg(); };   // 잠금·백그라운드에서 돌아온 순간 판정
+  document.addEventListener('visibilitychange', onVis); window.addEventListener('pageshow', onVis);
 
   const calc = () => (S.rsv && S.gl ? computeGap(S.rsv, S.gl) : null);
+
+  /* ───────── 비상알림 ───────── */
+  function fx(c) {
+    try { ctx.fx && ctx.fx(); } catch (e) { console.error('[checkin-gap] fx', e); }
+    try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch { }
+    try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('호텔어라운드 체크인 미접수', { body: `오늘 체크인 미접수 ${c.gap}건, 퇴근 전에 확인해 주세요.`, tag: 'cg-emg', renotify: true }); } catch { }
+  }
+  function closeEmg() { if (emg.open) emg.close(); }
+  function openEmg(c, day, reason) {
+    const detail = detailOf(c);
+    emg.innerHTML = `<div class="cg-eh">${ICON}<h2 id="cg-emg-t">비상알림 · 체크인 미접수</h2></div>
+      <div class="cg-en" data-gap="${c.gap}">${c.gap}<span style="font-size:22px;margin-left:4px">건</span></div>
+      <p><b>${esc(detail)}</b>${c.other ? ` · 채널 '기타' 접수 ${c.other}건` : ''}</p>
+      <p class="cg-es">${reason === 'more' ? '미접수가 늘었습니다. ' : reason === 'again' ? '아직 확인 기록이 없습니다. ' : ''}오늘 예약과 체크인 접수를 대조해, 어떻게 처리했는지 남겨 주세요. 퇴근 전에 꼭 확인해야 합니다.</p>
+      <div class="cg-act"><button type="button" class="cg-b big" data-cg="emg-ack">확인했음 (사유 적기)</button>
+      <button type="button" class="cg-later" data-cg="emg-later">${REMIND_MIN}분 뒤 다시 알림</button></div>`;
+    if (!emg.open) emg.showModal();
+    const rec = recGet(day) || {};
+    recSet(day, { shownAt: Date.now(), dismissedAt: 0, gap: c.gap, reshown: reason === 'again' ? true : !!rec.reshown });
+    fx(c);
+    const b = emg.querySelector('[data-cg="emg-ack"]'); if (b) b.focus();
+  }
+  /** 지금 상태를 보고 비상알림을 띄우거나 닫는다(구독 변경·30초 타이머·화면 다시 보임 때 호출) */
+  function evalEmg() {
+    if (dead) return;
+    const u = ctx.me(); const c = calc();
+    const ready = ctx.ready ? !!ctx.ready() : true;   // '근무 시작' 화면에서는 띄우지 않는다(시작 버튼을 가리면 소리·알림 허용을 못 받는다)
+    const inWin = !!u && ready && inWindow(now()) && !S.err.rsv && !S.err.gl && S.acksLoaded && !!c;
+    const st = inWin ? gapState(c.gap, S.acks) : { kind: 'none' };
+    if (st.kind !== 'open') { if (emg.open) closeEmg(); return; }   // 확인됨·미접수 0·시간대 밖 → 닫힘
+    if (emg.open) {   // 이미 떠 있으면, 건수가 바뀐 경우만 숫자 갱신
+      const n = emg.querySelector('.cg-en'); if (n && n.dataset.gap !== String(c.gap)) openEmg(c, S.day, 'more');
+      return;
+    }
+    if (dlg.open) return;   // 사유 입력 중에는 방해하지 않는다
+    const rec = recGet(S.day);
+    const d = decideEmergency({ inWin, stateKind: st.kind, gap: c.gap, rec, now: now() });
+    if (d === 'show') openEmg(c, S.day, !rec || !rec.shownAt ? 'first' : c.gap > (rec.gap || 0) ? 'more' : 'again');
+  }
+  function dismissEmg() {
+    const day = S.day, rec = recGet(day) || {}; recSet(day, { ...rec, dismissedAt: Date.now() }); closeEmg();
+  }
 
   function openAck() {
     const c = calc(); if (!c || c.gap <= 0 || !ctx.me()) return;
@@ -190,7 +273,7 @@ export function start(ctx) {
     S.busy = true; btn.disabled = true; errEl.textContent = '';
     try {
       await fs.addDoc(fs.collection(db, 'checkinGapAcks'), { day: S.day, gap, detail: dlg.dataset.detail || '', reason, by: u.uid, byName: u.name || '', at: fs.serverTimestamp() });
-      dlg.close(); toast('확인 기록을 남겼습니다.');
+      S.saved = true; dlg.close(); toast('확인 기록을 남겼습니다.');
     } catch (er) {
       console.error('[checkin-gap] save', er);
       errEl.textContent = er && er.code === 'permission-denied' ? '저장 권한이 없습니다. 새로고침 후 다시 시도해 주세요.' : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.';
@@ -201,13 +284,18 @@ export function start(ctx) {
     const a = t.dataset.cg;
     if (a === 'ack') openAck();
     else if (a === 'cancel') dlg.close();
+    else if (a === 'emg-ack') { closeEmg(); openAck(); }
+    else if (a === 'emg-later') dismissEmg();
     else if (a === 'quick') { const ta = dlg.querySelector('#cg-reason'); if (ta) { ta.value = t.textContent; ta.focus(); } }
   };
   const onSubmit = e => { if (e.target.closest && e.target.closest('.cg-dlg')) saveAck(e); };
+  dlg.addEventListener('close', () => { if (!dead && !S.saved) { const rec = recGet(S.day); if (rec && rec.shownAt && !rec.dismissedAt) recSet(S.day, { ...rec, dismissedAt: Date.now() }); } S.saved = false; });
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit, true);
 
   return {
+    /** 근무 시작 직후 등, 바로 다시 판정하고 싶을 때 */
+    evaluate() { try { evalEmg(); } catch (e) { console.error('[checkin-gap] evaluate', e); } },
     /** 지금 상태(시험·미리보기용) */
     snapshot() { return { day: S.day, inWindow: inWindow(now()), calc: calc(), acks: S.acks, err: { ...S.err } }; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */
@@ -236,6 +324,8 @@ export function start(ctx) {
       dead = true; clearInterval(timer);
       unsubs.splice(0).forEach(f => { try { f(); } catch (e) { console.error(e); } });
       document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit, true);
+      document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pageshow', onVis);
+      if (emg.open) emg.close(); emg.remove();
       if (dlg.open) dlg.close(); dlg.remove(); style.remove();
     }
   };
