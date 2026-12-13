@@ -1089,18 +1089,17 @@ function detailHtml(r) {
 /* ───────── 날짜별 보기: 체크인일/접수일 × 일/월/연 ─────────
    - 고른 기간을 한 번 조회한다(단일 필드 범위 조회라 복합 색인 불필요). 실시간 목록에 있는 건은 최신 값으로 덮어 보여 준다.
    - 최대 DATE_MAX건. 넘으면 잘렸다는 사실을 화면에 알린다.
-   - 2026-12-13 보스 요청: 최근 건이 맨 위. 날짜 묶음은 최신 날짜부터, 같은 날 안에서는 접수가 늦은 건부터.
-     접수 순서는 호텔스토리 접수번호(H+YYMMDD+일련번호)로 정한다. 실데이터 1,110건에서 첫 메일 시각(firstEventAt) 순서와 100% 일치했고,
-     수집기 가동 전 예약(preexisting 36건)은 firstEventAt이 변경·취소 메일 시각이라 오히려 틀리기 때문이다.
+   - 2026-12-13 보스 요청: 최근 건이 맨 위. 날짜 묶음은 최신 날짜부터, 같은 날 안에서는 '전체' 보기와 같은 기준인
+     lastEventAt(마지막 메일 도착 시각)이 최근인 건부터. 같으면 접수번호 큰 순.
      날짜 값이 비어 있는 건은 맨 아래로 보낸다(12/13 기준 실데이터에는 0건). */
 const DATE_MAX = 3000, DATE_PAGE = 200;
 const DATE_BASIS = { checkIn: '체크인일', receiptDate: '접수일' };
-const rcptKey = x => `${x.receiptDate || ''}|${String(x.receiptNo || x.id || '')}`;   // 접수일 → 접수번호. 문자열 비교로 최근 접수가 큼
-function newestFirst(field) {
+const rcptKey = x => `${x.receiptDate || ''}|${String(x.receiptNo || x.id || '')}`;   // 마지막 안전판: 접수일 → 접수번호
+function newestFirst(field) {   // '전체' 보기와 같은 기준(lastEventAt = 마지막 메일 도착 시각, 최근이 위)을 같은 날짜 안에서 쓴다
   return (a, b) => {
     const av = String(a[field] || ''), bv = String(b[field] || '');
     if (!av !== !bv) return av ? -1 : 1;   // 날짜가 빈 건은 맨 아래
-    return bv.localeCompare(av) || rcptKey(b).localeCompare(rcptKey(a)) || String(b.id).localeCompare(String(a.id));
+    return bv.localeCompare(av) || (ms(b.lastEventAt) - ms(a.lastEventAt)) || rcptKey(b).localeCompare(rcptKey(a)) || String(b.id).localeCompare(String(a.id));
   };
 }
 function resetByDate() { const d = state.byDate; d.seq++; d.rows = null; d.key = ''; d.error = false; d.cut = false; d.show = DATE_PAGE; state.filter.scope = 'pending'; }
