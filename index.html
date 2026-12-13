@@ -18,6 +18,7 @@
   --sea:#1D6B80; --sea-d:#154F5F; --sea-t:#DCEBF0; --on-sea:#FFFFFF;
   --amber:#F2A33A; --amber-t:#FCEFD8; --amber-ink:#7C4A05;
   --glass:#3E9A82; --glass-t:#DDF1EA; --glass-ink:#1E6A57;
+  --navy:#1F3A68; --navy-t:#E4EAF5; --navy-ink:#1F3A68; --navy-ink2:#3A5584; --navy-line:#1F3A68;   /* 객실키 발급(2026-12-13 보스: 감색) */
   --rust:#C2453B; --rust-t:#F9E4E1; --rust-ink:#A3342B; --on-rust:#FFFFFF;
   --wash:rgba(255,255,255,.92); --wash2:rgba(29,107,128,.10);
   --sh-s:0 1px 2px rgba(15,36,48,.05),0 10px 28px -14px rgba(15,36,48,.20);
@@ -32,6 +33,7 @@
   --sea:#6FBBD0; --sea-d:#A6D9E7; --sea-t:#173845; --on-sea:#06202A;
   --amber:#F5B14F; --amber-t:#3B2E17; --amber-ink:#F7CC8A;
   --glass:#5FC0A3; --glass-t:#173A31; --glass-ink:#8FDBC3;
+  --navy:#3A5FA6; --navy-t:#1A2B4C; --navy-ink:#BFD0F2; --navy-ink2:#9FB4DE; --navy-line:#5E82C8;
   --rust:#EF8A80; --rust-t:#3F2220; --rust-ink:#F4A9A1; --on-rust:#2A0F0D;
   --wash:rgba(70,130,155,.20); --wash2:rgba(111,187,208,.10);
   --sh-s:0 1px 2px rgba(0,0,0,.30),0 10px 28px -14px rgba(0,0,0,.55);
@@ -237,8 +239,12 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true] b{color:var(--glass-ink)}
 .chk[aria-disabled=true]{cursor:default}
 .gcard .chk.noroom{opacity:.62}
-.gcard .chk.key.ready{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)}
-.gcard .chk.key.ready .box{border-color:var(--amber)} .gcard .chk.key.ready b,.gcard .chk.key.ready small{color:var(--amber-ink)}
+/* 객실키 발급 버튼: 발급 대기·발급 완료 모두 감색(2026-12-13). 글자 대비 AA(밝은 9.3:1 / 어두운 9.0:1), 테두리 3:1 이상 */
+.gcard .chk.key.ready,.gcard .chk.key[aria-checked=true]{background:var(--navy-t);box-shadow:inset 0 0 0 1.5px var(--navy-line)}
+.gcard .chk.key.ready .box{border-color:var(--navy-line);background:var(--surface)}
+.gcard .chk.key[aria-checked=true] .box{background:var(--navy);border-color:var(--navy)}
+.gcard .chk.key.ready b,.gcard .chk.key[aria-checked=true] b{color:var(--navy-ink)}
+.gcard .chk.key.ready small,.gcard .chk.key[aria-checked=true] small{color:var(--navy-ink2);opacity:1}
 .khist{margin-top:6px;font-size:12.5px;color:var(--ink2)} .khist summary{cursor:pointer} .khist ul{margin:4px 0 0;padding-left:18px}
 .kroom{font:600 19px/1.25 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .kday{margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--ink2)}
