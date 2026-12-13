@@ -1089,13 +1089,15 @@ function detailHtml(r) {
 /* ───────── 날짜별 보기: 체크인일/접수일 × 일/월/연 ─────────
    - 고른 기간을 한 번 조회한다(단일 필드 범위 조회라 복합 색인 불필요). 실시간 목록에 있는 건은 최신 값으로 덮어 보여 준다.
    - 최대 DATE_MAX건. 넘으면 잘렸다는 사실을 화면에 알린다.
-   - 2026-12-13 보스 요청: 최근 건이 맨 위. 날짜 묶음은 최신 날짜부터, 같은 날 안에서는 '전체' 보기와 같은 기준인
+   - 2026-12-13 보스 요청: 최근 건이 맨 위. 접수일 기준은 최신 접수일 묶음부터, 같은 날 안에서는 '전체' 보기와 같은 기준인
      lastEventAt(마지막 메일 도착 시각)이 최근인 건부터. 같으면 접수번호 큰 순.
+     체크인일 기준은 날짜 묶음 없이 기간 전체를 lastEventAt 최근순으로 보여 준다(체크인 날짜는 각 줄에 표시됨).
      날짜 값이 비어 있는 건은 맨 아래로 보낸다(12/13 기준 실데이터에는 0건). */
 const DATE_MAX = 3000, DATE_PAGE = 200;
 const DATE_BASIS = { checkIn: '체크인일', receiptDate: '접수일' };
 const rcptKey = x => `${x.receiptDate || ''}|${String(x.receiptNo || x.id || '')}`;   // 마지막 안전판: 접수일 → 접수번호
 function newestFirst(field) {   // '전체' 보기와 같은 기준(lastEventAt = 마지막 메일 도착 시각, 최근이 위)을 같은 날짜 안에서 쓴다
+  if (field === 'checkIn') return (a, b) => (ms(b.lastEventAt) - ms(a.lastEventAt)) || rcptKey(b).localeCompare(rcptKey(a)) || String(b.id).localeCompare(String(a.id));   // 체크인일 기준: 체크인 날짜가 아니라 '언제 들어왔는지'가 최우선(보스 12/13)
   return (a, b) => {
     const av = String(a[field] || ''), bv = String(b[field] || '');
     if (!av !== !bv) return av ? -1 : 1;   // 날짜가 빈 건은 맨 아래
@@ -1189,7 +1191,7 @@ function renderByDate(box) {
   if (!rows.length) { box.innerHTML = `${alertP}${sum}<div class="empty"><b>조건에 맞는 예약이 없습니다</b>다른 날짜를 고르거나 검색어·채널을 바꿔 보세요.</div>`; return; }
   let last = '', html = '';
   rows.slice(0, d.show).forEach(x => {
-    if (d.unit !== 'day' && x[field] !== last) { last = x[field]; html += `<h3 class="dt-day">${esc(fmtD(last))} ${DATE_BASIS[field].replace('일', '')} · ${rows.filter(y => y[field] === last).length}건</h3>`; }
+    if (field === 'receiptDate' && d.unit !== 'day' && x[field] !== last) { last = x[field]; html += `<h3 class="dt-day">${esc(fmtD(last))} ${DATE_BASIS[field].replace('일', '')} · ${rows.filter(y => y[field] === last).length}건</h3>`; }
     html += rowHtml(x);
   });
   const more = rows.length > d.show ? `<button class="mini-btn" id="dt-more">${rows.length - d.show}건 더 보기</button>` : '';
