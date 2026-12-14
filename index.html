@@ -1198,11 +1198,18 @@ function renderByDate(box) {
   box.innerHTML = alertP + sum + html + more;
   const mb = $('#dt-more', box); if (mb) mb.onclick = () => { d.show += DATE_PAGE; renderList(); };
 }
+/* 미반영 정렬: '전체' 보기(lastEventAt desc)와 같은 기준. 같으면 접수번호 큰 순.
+   lastEventAt이 없는 건(시각 미기록)은 놓치지 않도록 맨 위에 둔다(이전 오래된순 정렬에서도 맨 위였음). */
+function pendingNewestFirst(a, b) {
+  const ta = ms(a.lastEventAt), tb = ms(b.lastEventAt);
+  if (!ta !== !tb) return ta ? 1 : -1;
+  return (tb - ta) || String(b.id).localeCompare(String(a.id));
+}
 function renderList() {
   const box = $('#listBox'); if (!box) return;
   const f = state.filter, q = f.q.trim().toLowerCase();
   if (f.scope === 'date') return renderByDate(box);
-  let rows = f.scope === 'pending' ? [...state.pending].sort((a, b) => ms(a.lastEventAt) - ms(b.lastEventAt)) : state.list;
+  let rows = f.scope === 'pending' ? [...state.pending].sort(pendingNewestFirst) : state.list;   // 미반영도 '전체'와 같은 기준: 마지막 메일 도착(lastEventAt)이 최근인 건이 위
   if (f.channel) rows = rows.filter(r => r.channel === f.channel);
   if (q) rows = rows.filter(r => [r.id, r.guestName, r.channelResNo, r.resNo].some(v => String(v || '').toLowerCase().includes(q)));
   box.innerHTML = rows.length ? rows.map(rowHtml).join('') : `<div class="empty"><b>${f.scope === 'pending' && !q ? '지금 확인할 예약이 없습니다' : '조건에 맞는 예약이 없습니다'}</b>${f.scope === 'pending' && !q ? '새 예약이 들어오면 소리와 함께 바로 알려드립니다.' : '검색어나 채널을 바꿔 보세요.'}</div>`;
