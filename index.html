@@ -646,7 +646,7 @@ function startData() {
 }
 
 /* ───────── 업무인수인계(별도 파일 handover.js) — 불러오기·실행에 실패해도 예약·문의 기능에는 영향이 없어야 한다 ───────── */
-const HO_VER = '20261216';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const HO_VER = '20261216b';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const hoSafe = (fn, fallback) => { try { return ho ? fn(ho) : fallback; } catch (e) { console.error('[handover]', e); return fallback; } };
 function startHandover() {
   const gen = ++hoGen; hoFailed = false;
@@ -714,13 +714,14 @@ function renderWoHub() {
     p.innerHTML = '<div class="whub"><div class="whub-bar"></div><div class="whub-ask" hidden></div></div><div id="whub-body"></div>';
     body = p.querySelector('#whub-body'); whubSig = '';
   }
-  const sig = `${k}|${hoN}|${woN}`;
+  const hoOpen = hoSafe(h => typeof h.openCount === 'function' ? h.openCount() : h.badge(), 0);   // 인수 + 보낸 인계(종결 전)
+  const sig = `${k}|${hoOpen}|${woN}`;
   if (sig !== whubSig) {
     whubSig = sig;
     const bar = p.querySelector('.whub-bar'), had = bar.contains(document.activeElement) ? document.activeElement.dataset.fk : '';
     bar.innerHTML = `<div class="seg" role="group" aria-label="분류">
       <button type="button" data-act="whkind" data-v="wo" data-fk="k-wo" aria-pressed="${k === 'wo'}">업무${woN ? `<span class="cnt" aria-label="확인 전 ${woN}건">${woN}</span>` : ''}</button>
-      <button type="button" data-act="whkind" data-v="ho" data-fk="k-ho" aria-pressed="${k === 'ho'}">인계${hoN ? `<span class="cnt" aria-label="수락 전 ${hoN}건">${hoN}</span>` : ''}</button></div>
+      <button type="button" data-act="whkind" data-v="ho" data-fk="k-ho" aria-pressed="${k === 'ho'}">인계${hoOpen ? `<span class="cnt" aria-hidden="true">${hoOpen}</span><span class="sr">, 진행 중 ${hoOpen}건</span>` : ''}</button></div>
       <button type="button" class="whub-new" data-act="wonew" data-fk="new" aria-haspopup="true">+ 새 업무</button>`;
     if (had) bar.querySelector(`[data-fk="${had}"]`)?.focus({ preventScroll: true });
   }
