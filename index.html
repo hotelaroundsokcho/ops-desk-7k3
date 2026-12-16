@@ -646,7 +646,7 @@ function startData() {
 }
 
 /* ───────── 업무인수인계(별도 파일 handover.js) — 불러오기·실행에 실패해도 예약·문의 기능에는 영향이 없어야 한다 ───────── */
-const HO_VER = '20261212';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const HO_VER = '20261216';   // handover.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const hoSafe = (fn, fallback) => { try { return ho ? fn(ho) : fallback; } catch (e) { console.error('[handover]', e); return fallback; } };
 function startHandover() {
   const gen = ++hoGen; hoFailed = false;
