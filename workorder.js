@@ -618,7 +618,16 @@ export function start(ctx) {
     render,
     /** 허브의 ‘새 업무 → 업무’ 에서 호출 */
     openNew() { if (canWrite(me())) openForm(null); else toast('점장·부점장·매니저만 중요업무를 보낼 수 있습니다.'); },
-    /** 탭 배지: 내가 아직 '확인' 안 한 공개된 지시 수 */
+    /** 허브 '업무' 배지·왼쪽 메뉴(2026-12-16 보스: '진행 중이 2개면 배지도 2'). 공개됐고 종결 전인 건만, 같은 건은 한 번만 센다.
+     *  - 점장: '진행 중' 목록 건수 그대로(공개된 진행 건 전체 — 남의 건·내가 완료 보고한 건 포함).
+     *  - 부점장·매니저: 내가 보낸 건(종결 전) + 나에게 온 건 중 내가 아직 완료 보고 전인 건.
+     *  예약(공개 전)·지난 건은 세지 않는다. */
+    openCount() {
+      const u = me(); if (!u) return 0;
+      if (gm()) return S.live.filter(w => phase(w) === 'open').length;
+      return S.live.filter(w => phase(w) === 'open' && (w.fromUid === u.uid || ((w.toUids || []).includes(u.uid) && rcptState(w, u.uid) !== 'done'))).length;
+    },
+    /** 허브 첫 화면 고르기: 내가 아직 '확인' 안 한 공개된 지시 수 */
     badge() { const u = me(); return u ? S.live.filter(w => w.released === true && (w.toUids || []).includes(u.uid) && rcptState(w, u.uid) === 'none').length : 0; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */
     banners() {
