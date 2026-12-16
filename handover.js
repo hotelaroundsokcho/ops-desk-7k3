@@ -7,6 +7,11 @@
  */
 const LIVE = ['sent', 'returned', 'accepted', 'completed'];
 const REASSIGNABLE = ['sent', 'returned', 'accepted'];   // 승인된 기본안 ⑥
+/* 탭 숫자(2026-12-16 보스 결정)
+ * 인수: 내가 인수자이고 아직 '완료 보고'를 안 한 건(수락 대기·보완 요청·수락 중).
+ * 보낸 인계: 내가 보낸 건 중 아직 '종결'되지 않은 건(완료 보고 뒤 종결 대기 포함). 임시저장은 세지 않는다. */
+const IN_OPEN = ['sent', 'returned', 'accepted'];
+const OUT_OPEN = LIVE;
 const STATUS = {
   draft: ['작성 중', ''], sent: ['수락 대기', 'warn'], returned: ['보완 요청', 'bad'], accepted: ['수락 중', 'sea'],
   completed: ['완료 보고', 'ok'], closed: ['종결', 'ok'], cancelled: ['취소', '']
@@ -190,7 +195,7 @@ export function start(ctx) {
     for (const old of S.live) {
       if (next.some(n => n.id === old.id)) continue;
       if (S.mine.has(old.id)) continue;
-      if (old.toUid === u.uid) toast('받은 인계 1건이 끝났습니다(종결 또는 취소). 지난 건에서 확인해 주세요.', 6000);
+      if (old.toUid === u.uid) toast('인수한 인계 1건이 끝났습니다(종결 또는 취소). 지난 건에서 확인해 주세요.', 6000);
     }
   }
 
@@ -387,6 +392,14 @@ export function start(ctx) {
     if (S.view === 'out') return [...S.drafts, ...S.live.filter(h => h.fromUid === u.uid)];
     return [...S.drafts, ...S.live];
   }
+  /** 탭 숫자 — 목록(visible)에 보이는 건의 부분집합만 센다(숫자가 목록보다 커지지 않게) */
+  function tabCounts() {
+    const u = me(); if (!u) return { in: 0, out: 0 };
+    return {
+      in: S.live.filter(h => h.toUid === u.uid && IN_OPEN.includes(h.status)).length,
+      out: S.live.filter(h => h.fromUid === u.uid && OUT_OPEN.includes(h.status)).length
+    };
+  }
   function buoyHtml(h, i) {
     const cls = i.check ? ' done' : isLate(h, i) ? ' late' : (h.status === 'accepted' && i.due === today()) ? ' today' : '';
     if (S.fresh && S.fresh.id === i.id && i.check) {
@@ -448,14 +461,16 @@ export function start(ctx) {
     if (!me()) return '';
     if (S.errors.live) return `<div class="empty"><b>인계를 불러오지 못했습니다</b>${S.errors.live === 'denied' ? '이 기능의 권한 설정이 아직 없습니다. 점장에게 알려 주세요.' : '새로고침해 주세요.'} 예약·문의 화면은 그대로 쓸 수 있습니다.</div>`;
     if (!S.liveLoaded || !S.draftsLoaded) return '<div class="empty"><b>인계를 불러오는 중입니다</b></div>';
-    const views = [['in', '받은 인계'], ['out', '보낸 인계'], ['all', '전체'], ['past', '지난 건']];
+    const views = [['in', '인수'], ['out', '보낸 인계'], ['all', '전체'], ['past', '지난 건']];
+    const n = tabCounts(), cntSr = { in: '완료 보고 전', out: '종결 전' };
+    const cnt = k => n[k] ? `<span class="cnt" aria-hidden="true">${n[k]}</span><span class="sr">, ${cntSr[k]} ${n[k]}건</span>` : '';
     const rows = visible();
-    const empty = { in: ['받은 인계가 없습니다', '누군가 인계를 보내면 여기에 나타납니다.'], out: ['보낸 인계가 없습니다', '부재 전에 ‘새 업무 → 인계’로 업무를 넘겨 주세요.'], all: ['진행 중인 인계가 없습니다', '‘새 업무 → 인계’로 시작할 수 있습니다.'], past: ['지난 건이 없습니다', '종결하거나 취소한 인계가 여기에 모입니다.'] }[S.view];
+    const empty = { in: ['인수할 인계가 없습니다', '누군가 인계를 보내면 여기에 나타납니다.'], out: ['보낸 인계가 없습니다', '부재 전에 ‘새 업무 → 인계’로 업무를 넘겨 주세요.'], all: ['진행 중인 인계가 없습니다', '‘새 업무 → 인계’로 시작할 수 있습니다.'], past: ['지난 건이 없습니다', '종결하거나 취소한 인계가 여기에 모입니다.'] }[S.view];
     let listHtml;
     if (S.view === 'past' && S.pastLoading) listHtml = '<div class="empty"><b>지난 건을 불러오는 중입니다</b></div>';
     else if (S.view === 'past' && S.errors.past) listHtml = '<div class="empty"><b>지난 건을 불러오지 못했습니다</b>‘지난 건’을 다시 눌러 주세요.</div>';
     else listHtml = rows.length ? rows.map(cardHtml).join('') : `<div class="empty"><b>${empty[0]}</b>${empty[1]}</div>`;
-    return `<div class="ho-tools"><div class="seg" role="group" aria-label="목록 고르기">${views.map(([k, l]) => `<button type="button" data-ho="view" data-k="${k}" data-fk="v-${k}" aria-pressed="${S.view === k}">${l}</button>`).join('')}</div><button type="button" class="ho-b" data-ho="new" data-fk="new">+ 새 인계</button></div>
+    return `<div class="ho-tools"><div class="seg" role="group" aria-label="목록 고르기">${views.map(([k, l]) => `<button type="button" data-ho="view" data-k="${k}" data-fk="v-${k}" aria-pressed="${S.view === k}">${l}${cnt(k)}</button>`).join('')}</div><button type="button" class="ho-b" data-ho="new" data-fk="new">+ 새 인계</button></div>
       ${S.errors.drafts ? '<p class="ho-note bad">임시저장 목록을 불러오지 못했습니다.</p>' : ''}${S.errors.staff ? '<p class="ho-note bad">직원 목록을 불러오지 못해 새 인계를 만들 수 없습니다.</p>' : ''}${listHtml}`;
   }
   function render(el) {
@@ -525,7 +540,7 @@ export function start(ctx) {
     render,
     /** 허브의 ‘새 업무 → 인계’ 에서 호출 */
     openNew() { openForm(null); },
-    /** 탭 배지: 내가 수락해야 하는 인계 수 */
+    /** 콘솔 상단 탭·허브 배지: 내가 수락해야 하는 인계 수(인계 안쪽 탭 숫자와 기준이 다르다 — tabCounts 참고) */
     badge() { const u = me(); return u ? S.live.filter(h => h.status === 'sent' && h.toUid === u.uid).length : 0; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */
     banners() {
