@@ -677,7 +677,7 @@ function renderHandover(p = $('#pane')) {
 }
 
 /* ───────── 중요업무(별도 파일 workorder.js, 2026-12-08) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const WO_VER = '20261212';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const WO_VER = '20261216';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const woSafe = (fn, fallback) => { try { return wo ? fn(wo) : fallback; } catch (e) { console.error('[workorder]', e); return fallback; } };
 function startWorkOrder() {
   const gen = ++woGen; woFailed = false;
@@ -694,10 +694,12 @@ function stopWorkOrder() {
   if (w) { try { w.stop(); } catch (e) { console.error('[workorder] stop', e); } }
 }
 function woRefresh() {
-  const sig = woSafe(w => w.badge() + '|' + w.banners().join(''), '');
+  const sig = woSafe(w => w.badge() + '|' + woOpenN() + '|' + w.banners().join(''), '');
   if (sig !== woSig) { woSig = sig; renderChrome(); }
   if (state.tab === 'wo') renderPane();
 }
+/* 허브 '업무' 배지와 왼쪽 메뉴에 넣는 업무 숫자: 나와 관련된 진행 중 업무(openCount). 옛 workorder.js 가 캐시에 남아 있으면 확인 전 수(badge)로 대체. */
+const woOpenN = () => woSafe(w => typeof w.openCount === 'function' ? w.openCount() : w.badge(), 0);
 function renderWorkOrder(p = $('#pane')) {
   if (!p) return;
   if (wo) { try { wo.render(p); return; } catch (e) { console.error('[workorder] render', e); } }
@@ -718,12 +720,13 @@ function renderWoHub() {
     body = p.querySelector('#whub-body'); whubSig = '';
   }
   const hoOpen = hoMenuN();   // 인수 + 보낸 인계(종결 전), 왼쪽 메뉴와 같은 값
-  const sig = `${k}|${hoOpen}|${woN}`;
+  const woOpen = woOpenN();   // 나와 관련된 진행 중 업무, 왼쪽 메뉴와 같은 값
+  const sig = `${k}|${hoOpen}|${woOpen}`;
   if (sig !== whubSig) {
     whubSig = sig;
     const bar = p.querySelector('.whub-bar'), had = bar.contains(document.activeElement) ? document.activeElement.dataset.fk : '';
     bar.innerHTML = `<div class="seg" role="group" aria-label="분류">
-      <button type="button" data-act="whkind" data-v="wo" data-fk="k-wo" aria-pressed="${k === 'wo'}">업무${woN ? `<span class="cnt" aria-label="확인 전 ${woN}건">${woN}</span>` : ''}</button>
+      <button type="button" data-act="whkind" data-v="wo" data-fk="k-wo" aria-pressed="${k === 'wo'}">업무${woOpen ? `<span class="cnt" aria-hidden="true">${woOpen}</span><span class="sr">, 진행 중 ${woOpen}건</span>` : ''}</button>
       <button type="button" data-act="whkind" data-v="ho" data-fk="k-ho" aria-pressed="${k === 'ho'}">인계${hoOpen ? `<span class="cnt" aria-hidden="true">${hoOpen}</span><span class="sr">, 진행 중 ${hoOpen}건</span>` : ''}</button></div>
       <button type="button" class="whub-new" data-act="wonew" data-fk="new" aria-haspopup="true">+ 새 업무</button>`;
     if (had) bar.querySelector(`[data-fk="${had}"]`)?.focus({ preventScroll: true });
@@ -1046,7 +1049,7 @@ function renderChrome() {
   if (heroNow !== heroCache) { heroCache = heroNow; $('#hero').innerHTML = heroNow; }   // 내용이 같으면 다시 그리지 않음(스크린리더 반복 낭독 방지)
 
   const admin = state.staff.role === 'admin';
-  const hoN = hoMenuN(), woN = woSafe(w => w.badge(), 0), txN = txSafe(t => t.badge(), 0);
+  const hoN = hoMenuN(), woN = woOpenN(), txN = txSafe(t => t.badge(), 0);
   const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['key', '객실키발급현황', I.key], ['wo', '중요업무(인계포함)', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
   $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'wo' && woN + hoN ? `<span class="badge" aria-label="진행 중 ${woN + hoN}건 (업무 ${woN}, 인계 ${hoN})">${woN + hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
