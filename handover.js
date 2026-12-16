@@ -540,7 +540,9 @@ export function start(ctx) {
     render,
     /** 허브의 ‘새 업무 → 인계’ 에서 호출 */
     openNew() { openForm(null); },
-    /** 콘솔 상단 탭·허브 배지: 내가 수락해야 하는 인계 수(인계 안쪽 탭 숫자와 기준이 다르다 — tabCounts 참고) */
+    /** 허브 '인계' 배지: 안쪽 '인수' + '보낸 인계' 숫자의 합(2026-12-16 보스 요청). 한 건이 두 쪽에 동시에 들 수 없어 중복이 없다. */
+    openCount() { const n = tabCounts(); return n.in + n.out; },
+    /** 왼쪽 메뉴 배지와 허브 첫 화면 고르기: 내가 수락해야 하는 인계 수 */
     badge() { const u = me(); return u ? S.live.filter(h => h.status === 'sent' && h.toUid === u.uid).length : 0; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */
     banners() {
