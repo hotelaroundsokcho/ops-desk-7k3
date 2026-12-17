@@ -162,6 +162,10 @@ button.pill{border:0;cursor:pointer}
 .banner .grow{flex:1;min-width:0}
 .banner button{min-height:36px;padding:0 14px;border-radius:999px;border:0;background:color-mix(in srgb,currentColor 14%,transparent);color:inherit;font-weight:700}
 .b-bad{background:var(--rust-t);color:var(--rust-ink)} .b-warn{background:var(--amber-t);color:var(--amber-ink)} .b-info{background:var(--sea-t);color:var(--sea-d)}
+.t-gap{background:var(--sea-t);color:var(--sea-d);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sea-d) 30%,transparent)}
+.wdis{margin:14px 0 0;font-size:13px;color:var(--ink2)} .wdis summary{cursor:pointer;min-height:36px;display:inline-flex;align-items:center;font-weight:700}
+.wdis ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px} .wdis li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:12px;background:var(--surface2)}
+.wdis li small{display:block;opacity:.8} .wdis button{min-height:36px;padding:0 14px;border-radius:999px;border:0;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:inherit;font-weight:700}
 .banner.unp{align-items:flex-start} .banner.sil-mute{padding:9px 16px;font-size:13px;box-shadow:none;opacity:.85}
 @media (max-width:560px){.banner.sil{flex-wrap:wrap}.banner.sil .grow{flex-basis:calc(100% - 40px)}.banner.sil button{margin-left:32px}} .unp-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
 .unp-list li{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 12px;border-radius:12px;background:color-mix(in srgb,currentColor 8%,transparent)}
@@ -483,7 +487,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, writeBatch, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, writeBatch, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ───────── 설정 (README 3번에서 Firebase 값으로 교체) ───────── */
 const FIREBASE_CONFIG = { apiKey: 'AIzaSyBq8Bl5dxD2P_0PJhRfJ7w4mPLpJI8Wo8Q', authDomain: 'hotel-around-rsv.firebaseapp.com', projectId: 'hotel-around-rsv', appId: '1:937935595319:web:6f48d003c308b98f521cb2' };
@@ -529,7 +533,7 @@ I.task = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-widt
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, wDis: new Map(), wDisErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   filter: { scope: 'pending', channel: '', q: '' }, byDate: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0, show: 200 }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -626,7 +630,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -983,7 +987,7 @@ function inqHeroModel() {
   if (urg) pills.push(pill(`긴급 확인 ${urg}건`, 'bad'));
   const ops = opsOpen(), opsUrg = ops.filter(d => d.urgent).length;
   if (ops.length) pills.push(pill(`처리할 OTA 알림 ${ops.length}건`, opsUrg ? 'bad' : 'warn'));
-  const watch = iqWatch().filter(w => !w.hidden);
+  const watch = iqWatch().filter(w => !w.hidden && !w.dismissed);
   if (watch.length) pills.push(pill(`메일 수신 점검 ${watch.length}건`, 'warn'));
   if (n) { const w = Math.max(...open.map(iqWaitMin)); pills.push(pill(`가장 오래 기다린 문의 ${w < 1 ? '방금 도착' : dur(w) + ' 대기'}`, w >= IQ_LATE_MIN ? 'bad' : w >= IQ_WARN_MIN ? 'warn' : '')); }
   const last = state.inq.filter(d => d.status === 'answered' && d.answeredBy !== 'system' && ms(d.answeredAt)).sort((a, b) => ms(b.answeredAt) - ms(a.answeredAt))[0];
@@ -1399,16 +1403,21 @@ function iqWatch() {
   const hb = state.inqHb, out = [];
   if (!hb) return out;
   (Array.isArray(hb.newSenders) ? hb.newSenders : []).filter(x => x && x.key && Date.now() - ms(x.firstAt) < 7 * 864e5).slice(0, 5)
-    .forEach(x => out.push({ kind: 'new', key: String(x.key), count: Number(x.count) || 0, subject: String(x.subject || '') }));
+    .forEach(x => { const key = String(x.key).toLowerCase(), id = 'new:' + key, dis = state.wDis.get(id);
+      out.push({ kind: 'new', id, key, firstAt: x.firstAt, count: Number(x.count) || 0, subject: String(x.subject || ''), dismissed: !!dis, disBy: dis ? String(dis.byName || '') : '', disAt: dis ? ms(dis.at) : 0 }); });
   const sil = hb.silence && typeof hb.silence === 'object' ? hb.silence : {};
   Object.keys(sil).forEach(k => { const s = sil[k] || {}, last = ms(s.lastAt), lim = Number(s.days) || 0;
     if (lim > 0 && last && Date.now() - last > lim * 864e5) {
       const ack = state.silAcks.get(k), same = !!(ack && ms(ack.lastAt) === last), streak = same ? Number(ack.streak) || 0 : 0;
       const until = same ? ms(ack.at) + SIL_HIDE_MS : 0, hidden = !!(same && until > Date.now());
-      out.push({ kind: 'quiet', key: k, lastAt: s.lastAt, label: String(s.label || k), days: Math.floor((Date.now() - last) / 864e5), lim, hidden, until, streak, ackBy: same ? String(ack.byName || '') : '' });
+      const id = 'sil:' + k, dis = state.wDis.get(id), gone = !!(dis && ms(dis.lastAt) === last);   // 지우기는 이번 침묵 구간(마지막 수신 시각이 같음)에만 적용
+      out.push({ kind: 'quiet', id, key: k, lastAt: s.lastAt, label: String(s.label || k), days: Math.floor((Date.now() - last) / 864e5), lim, hidden, until, streak, ackBy: same ? String(ack.byName || '') : '', dismissed: gone, disBy: gone ? String(dis.byName || '') : '', disAt: gone ? ms(dis.at) : 0 });
     } });
   return out;
 }
+/* 점장 '지우기'(2026-12-17): inqWatchDismiss/{id}. 새 주소 경고는 그 주소에 대해 끝까지, 침묵 경고는 이번 침묵 구간에만(새 메일이 와서 마지막 수신 시각이 바뀌면 다음 침묵 때 다시 뜬다).
+   지운 기록(누가·언제)은 남고, 문의 탭 아래 '지운 경고'에서 점장이 되돌릴 수 있다. 읽기 실패면 지운 것도 다시 보인다(안전한 쪽). */
+const isAdm = () => state.staff?.role === 'admin';
 /* 침묵 경고 '확인함': 14일 숨김, 같은 침묵 구간(마지막 수신 시각이 같음)에서 연속 2번까지. 새 메일이 와서 마지막 수신 시각이 바뀌면 숨김이 풀리고 횟수도 처음부터. */
 const SIL_HIDE_MS = 14 * 864e5, SIL_MAX = 2;
 const IQ_BIZ = [9, 20];                          // 답변 가능 시간대(09~20시). 20시~다음날 09시 사이 접수분은 그 시간을 대기로 세지 않는다
@@ -1456,6 +1465,10 @@ function startInquiries() {
   unsubs.push(onSnapshot(collection(db, 'inqSilenceAcks'), s => {
     state.silAcks = new Map(s.docs.map(d => [d.id, d.data()])); state.silAckErr = false; renderChrome(); if (state.tab === 'inq') renderInq();
   }, e => { console.error(e); state.silAckErr = true; state.silAcks = new Map(); renderChrome(); if (state.tab === 'inq') renderInq(); }));
+  // 메일 수신 점검 경고 '지우기'(2026-12-17, 점장만). 읽기 실패면 지운 경고도 다시 보이고 지우기 버튼은 숨긴다.
+  unsubs.push(onSnapshot(collection(db, 'inqWatchDismiss'), s => {
+    state.wDis = new Map(s.docs.map(d => [d.id, d.data()])); state.wDisErr = false; renderChrome(); if (state.tab === 'inq') renderInq();
+  }, e => { console.error(e); state.wDisErr = true; state.wDis = new Map(); renderChrome(); if (state.tab === 'inq') renderInq(); }));
 }
 function iqFire(all) {
   const ops = all.filter(d => d.kind === 'ops'), fresh = all.filter(d => d.kind !== 'ops');
@@ -1469,11 +1482,16 @@ function iqFire(all) {
   if (urgent.length) { chime('urgent'); sweep(); toast(`긴급 확인이 필요한 문의 ${urgent.length}건이 도착했습니다`, 7000); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
   else toast(`새 문의 ${fresh.length}건`, 4500);   // 긴급이 아닌 문의는 소리 없이 알림 배지·토스트만
 }
+function wdBtn(w, label) {
+  if (!isAdm() || state.wDisErr) return '';
+  const busy = state.busy.has('wd:' + w.id);
+  return `<button class="wd-x${busy ? ' busy' : ''}" data-act="wdis" data-id="${esc(w.id)}"${busy ? ' disabled' : ''} aria-label="${esc(label)} 경고 지우기">지우기</button>`;
+}
 function silBanner(w) {
   const d = new Date(w.until), md = `${d.getMonth() + 1}.${d.getDate()}`;
-  if (w.hidden) return `<div class="banner b-info sil-mute">${I.check}<div class="grow">${esc(w.label)} 메일 ${w.days}일째 없음 — ${esc(w.ackBy || '직원')}님이 확인함, ${md}까지 숨김${w.streak >= SIL_MAX ? ' (마지막 숨김)' : ''}. 그 사이 메일이 오면 다음 날 아침 경고가 저절로 사라집니다.</div></div>`;
+  if (w.hidden) return `<div class="banner b-info sil-mute">${I.check}<div class="grow">${esc(w.label)} 메일 ${w.days}일째 없음 — ${esc(w.ackBy || '직원')}님이 확인함, ${md}까지 숨김${w.streak >= SIL_MAX ? ' (마지막 숨김)' : ''}. 그 사이 메일이 오면 다음 날 아침 경고가 저절로 사라집니다.</div>${wdBtn(w, w.label + ' 메일 없음')}</div>`;
   const busy = state.busy.has('sil:' + w.key), left = SIL_MAX - w.streak;
-  const btn = state.silAckErr ? '' : left > 0
+  const btn = isAdm() && !state.wDisErr ? wdBtn(w, w.label + ' 메일 없음') : state.silAckErr ? '' : left > 0
     ? `<button class="${busy ? 'busy' : ''}" data-act="silack" data-id="${esc(w.key)}"${busy ? ' disabled' : ''} aria-label="${esc(w.label)} 경고 확인함, 14일 숨김">확인함 · 14일 숨김</button>`
     : '';
   const tail = left > 0
@@ -1491,6 +1509,48 @@ async function silAck(key) {
   } catch (e) { console.error(e); toast('저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
   finally { state.busy.delete(bk); renderChrome(); }
 }
+async function wDismiss(id) {
+  const w = iqWatch().find(x => x.id === id), bk = 'wd:' + id;
+  if (!w || w.dismissed || !isAdm() || state.busy.has(bk)) return;
+  const lastAt = w.kind === 'quiet' ? w.lastAt : (w.firstAt || null);
+  if (!lastAt) { toast('이 경고는 지울 수 없습니다. 잠시 후 다시 시도해 주세요.'); return; }
+  state.busy.add(bk); renderChrome();
+  try {
+    await setDoc(doc(db, 'inqWatchDismiss', id), { kind: w.kind === 'quiet' ? 'sil' : 'new', key: w.key, lastAt, by: state.staff.uid, byName: state.staff.name || '', at: serverTimestamp() });
+    toast("지웠습니다. 문의 탭 맨 아래 '지운 경고'에서 되돌릴 수 있습니다.", 5000);
+  } catch (e) { console.error(e); toast('지우지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+  finally { state.busy.delete(bk); renderChrome(); if (state.tab === 'inq') renderInq(); }
+}
+async function wRestore(id) {
+  const bk = 'wd:' + id; if (!isAdm() || !state.wDis.has(id) || state.busy.has(bk)) return;
+  state.busy.add(bk); if (state.tab === 'inq') renderInq();
+  try { await deleteDoc(doc(db, 'inqWatchDismiss', id)); toast('되돌렸습니다. 경고가 다시 위에 보입니다.'); }
+  catch (e) { console.error(e); toast('되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+  finally { state.busy.delete(bk); if (state.tab === 'inq') renderInq(); }
+}
+/* 문의 탭 아래: 지금도 조건은 남아 있지만 점장이 지운 경고(점장에게만 보임) */
+function wdisSection() {
+  if (!isAdm() || state.wDisErr) return '';
+  const L = iqWatch().filter(w => w.dismissed); if (!L.length) return '';
+  const f = t => { const d = new Date(t); return t ? `${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''; };
+  return `<details class="wdis"><summary>지운 경고 ${L.length}건 · 보기·되돌리기</summary><ul>${L.map(w => { const busy = state.busy.has('wd:' + w.id);
+    const what = w.kind === 'new' ? `처음 보는 주소 ${esc(w.key)}` : `${esc(w.label)} 메일 ${w.days}일째 없음`;
+    return `<li><span>${what}<small>${esc(w.disBy || '점장')}님이 ${esc(f(w.disAt))}에 지움</small></span><button class="${busy ? 'busy' : ''}" data-act="wundo" data-id="${esc(w.id)}"${busy ? ' disabled' : ''}>되돌리기</button></li>`; }).join('')}</ul></details>`;
+}
+/* 침묵 경고를 지운 채널에 문의가 다시 오면, 그 구간이 끝난 뒤 첫 문의 카드에 'N일 만의 ○○ 문의' 배지 */
+function iqGapMap() {
+  const out = new Map();
+  state.wDis.forEach((v, id) => {
+    if (!id.startsWith('sil:') || v.kind !== 'sil') return;
+    const ch = id.slice(4), L = ms(v.lastAt); if (!L) return;
+    const first = state.inq.filter(d => d.channel === ch && ms(d.firstMessageAt || d.lastMessageAt) > L)
+      .sort((a, z) => ms(a.firstMessageAt || a.lastMessageAt) - ms(z.firstMessageAt || z.lastMessageAt))[0];
+    if (!first) return;
+    const n = Math.floor((ms(first.firstMessageAt || first.lastMessageAt) - L) / 864e5);
+    if (n >= 1) out.set(first.id, `${n}일 만의 ${IQ_CH[ch] || ch} 문의`);
+  });
+  return out;
+}
 function iqBanners() {
   const b = [], open = iqOpen(), urg = open.filter(d => d.urgent), hb = state.inqHb;
   if (urg.length) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow"><b>긴급 확인 문의 ${urg.length}건</b> — 체크인·시설 문제로 보이는 문의입니다. 내용을 직접 확인해 주세요.</div><button data-act="tab" data-tab="inq">보기</button></div>`);
@@ -1499,8 +1559,8 @@ function iqBanners() {
   if (hot.length) { const dl = hot.map(d => ms(d.deadlineAt)).filter(t => t > Date.now()).sort((a, z) => a - z)[0];
     b.unshift(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow"><b>긴급 OTA 알림 ${hot.length}건</b> — ${dl ? `가장 가까운 답변 기한까지 ${esc(opsLeft(dl))} 남았습니다.` : '트립닷컴 CS의 긴급 안내입니다.'} 처리 후 '처리 완료'를 눌러 주세요.</div><button data-act="tab" data-tab="inq">보기</button></div>`); }
   if (hb && ms(hb.opsLastOkAt) && Date.now() - ms(hb.opsLastOkAt) > IQ_STALE_MIN * 60000) b.push(`<div class="banner b-warn" role="alert">${I.alert}<div class="grow"><b>OTA 알림(트립닷컴 취소 요청 등) 수집이 ${IQ_STALE_MIN}분 넘게 멈춰 있습니다.</b> 트립닷컴 eBooking과 Gmail을 직접 확인해 주세요.</div></div>`);
-  if (state.tab === 'inq') iqWatch().forEach(w => b.push(w.kind === 'new'
-    ? `<div class="banner b-warn">${I.alert}<div class="grow"><b>OTA에서 처음 보는 주소로 메일이 왔습니다:</b> ${esc(w.key)} (${w.count}통${w.subject ? `, 예: "${esc(w.subject)}"` : ''}). 문의 메일 주소가 바뀐 것이면 이 탭에 문의가 들어오지 않습니다. Gmail에서 확인해 주세요.</div></div>`
+  if (state.tab === 'inq') iqWatch().filter(w => !w.dismissed).forEach(w => b.push(w.kind === 'new'
+    ? `<div class="banner b-warn sil">${I.alert}<div class="grow"><b>OTA에서 처음 보는 주소로 메일이 왔습니다:</b> ${esc(w.key)} (${w.count}통${w.subject ? `, 예: "${esc(w.subject)}"` : ''}). 문의 메일 주소가 바뀐 것이면 이 탭에 문의가 들어오지 않습니다. Gmail에서 확인해 주세요.${isAdm() ? ' 문의와 상관없는 메일이면 지워도 됩니다.' : ''}</div>${wdBtn(w, w.key + ' 새 주소')}</div>`
     : silBanner(w)));
   const bad = unpOpen();
   if (bad.length) {
@@ -1534,7 +1594,7 @@ async function unpAck(id) {
   finally { state.busy.delete(key); renderChrome(); if (state.tab === 'inq') renderInq(); }
 }
 
-function iqCard(d, rise) {
+function iqCard(d, rise, gap) {
   const m = iqWaitMin(d), cls = iqCls(d, m), done = d.status === 'answered', full = state.inqFull.has(d.id);
   const link = iqSafe(d.channel, d.replyUrl), home = iqSafe(d.channel, d.homeUrl) || IQ_HOME[d.channel] || '';
   const tag = d.urgent && !done ? `<span class="tag t-urgent">${IQ_CAT.URGENT}</span>` : `<span class="tag t-cat">${esc(IQ_CAT[d.category] || IQ_CAT.GENERAL)}</span>`;
@@ -1547,7 +1607,7 @@ function iqCard(d, rise) {
     : `<button class="iq-done${state.busy.has('iq:' + d.id) ? ' busy' : ''}" data-act="iqdone" data-id="${esc(d.id)}" data-v="1">${I.check}답변 완료</button>`;
   return `<article class="iq ${cls}${rise ? ' rise' : ''}${full ? ' full' : ''}" data-id="${esc(d.id)}" style="--fill:${done ? 1 : Math.min(1, m / IQ_LATE_MIN).toFixed(3)}">
     <span class="gauge" aria-hidden="true"><i></i></span>
-    <div class="iq-l1"><span class="iq-mk" aria-hidden="true">${IQ_MK[d.channel] || '?'}</span><span class="ch">${esc(d.channelLabel || IQ_CH[d.channel] || '')}</span>${tag}
+    <div class="iq-l1"><span class="iq-mk" aria-hidden="true">${IQ_MK[d.channel] || '?'}</span><span class="ch">${esc(d.channelLabel || IQ_CH[d.channel] || '')}</span>${tag}${gap ? `<span class="tag t-gap">${esc(gap)}</span>` : ''}
       <span class="iq-wait" data-w>${done ? `<span class="iq-by">${esc(d.answeredByName || '')} · ${d.answeredBy === 'system' ? '초기이관' : fmtT(ms(d.answeredAt)) + ' 완료'}</span>` : iqWaitLabel(d, m)}</span></div>
     <div class="iq-l2"><b>${esc(d.guestName || '(고객명 없음)')}</b>${d.resNo ? `<span class="mono">${esc(d.resNo)}</span>` : ''}${sub}</div>
     <p class="iq-msg">${esc(d.text || d.preview || '')}</p>${long ? `<button class="iq-more" data-act="iqfull" data-id="${esc(d.id)}" aria-expanded="${full}">${full ? '접기' : '전체 보기'}</button>` : ''}
@@ -1606,11 +1666,11 @@ function renderInq() {
   else if (!rows.length) body = (state.inqHbLoaded && !state.inqHb && !state.inq.length)
     ? `<div class="empty"><b>문의 수집이 아직 켜지지 않았습니다</b>켜지기 전에는 위의 채널 바로가기로 메시지함을 직접 확인해 주세요.</div>`
     : `<div class="empty"><b>${f.scope === 'open' ? '답변을 기다리는 문의가 없습니다' : '문의가 없습니다'}</b>새 문의 메일이 도착하면 여기에 바로 나타납니다.</div>`;
-  else body = `<div class="list">${rows.map(d => { const rise = !iqCard.seen.has(d.id); iqCard.seen.add(d.id); return iqCard(d, rise); }).join('')}</div>`;
+  else { const gaps = iqGapMap(); body = `<div class="list">${rows.map(d => { const rise = !iqCard.seen.has(d.id); iqCard.seen.add(d.id); return iqCard(d, rise, gaps.get(d.id)); }).join('')}</div>`; }
   p.innerHTML = `${goLinksHtml()}${opsSection()}
     <div class="iq-tools"><div class="seg" role="group" aria-label="보기"><button data-act="iqscope" data-v="open" aria-pressed="${f.scope === 'open'}">미답변${openN ? ` ${openN}` : ''}</button><button data-act="iqscope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button></div>
       <div class="iq-chs" role="group" aria-label="채널"><button data-act="iqch" data-v="" aria-pressed="${!f.channel}">모든 채널</button>${Object.keys(IQ_CH).map(k => `<button data-act="iqch" data-v="${k}" aria-pressed="${f.channel === k}">${IQ_CH[k]}</button>`).join('')}</div></div>
-    ${body}<p class="iq-note"><b>이 탭이 보여주는 범위:</b> Trip.com · Booking.com · Expedia(호텔스닷컴·트래블로시티 포함) · Agoda의 고객 메시지 메일, Agoda 특별 요청, 그리고 맨 위 'OTA 알림'의 트립닷컴 취소·변경 요청과 CS 안내입니다. 여기어때·야놀자 문의, Booking.com·Agoda·Expedia의 시스템 안내 메일(정보 요청, 수수료 면제 안내 등)은 포함되지 않으므로, "문의 없음"이 곧 "모든 채널에 문의 없음"은 아닙니다. OTA가 문의 메일 주소를 바꾸면 이 탭 위에 경고가 뜹니다.<br>대기 시간은 답변 가능 시간(09~20시)만 셉니다. 분류 표시(긴급·취소 등)는 문구 속 단어로 자동 판단한 참고용입니다. 영어·한국어·중국어·일본어 외 언어는 '일반'으로 보일 수 있습니다. 답변 링크는 OTA가 발급한 임시 주소라 시간이 지나면 열리지 않을 수 있으니, 그땐 위의 채널 바로가기에서 메시지함을 열어 주세요.</p>`;
+    ${body}${wdisSection()}<p class="iq-note"><b>이 탭이 보여주는 범위:</b> Trip.com · Booking.com · Expedia(호텔스닷컴·트래블로시티 포함) · Agoda의 고객 메시지 메일, Agoda 특별 요청, 그리고 맨 위 'OTA 알림'의 트립닷컴 취소·변경 요청과 CS 안내입니다. 여기어때·야놀자 문의, Booking.com·Agoda·Expedia의 시스템 안내 메일(정보 요청, 수수료 면제 안내 등)은 포함되지 않으므로, "문의 없음"이 곧 "모든 채널에 문의 없음"은 아닙니다. OTA가 문의 메일 주소를 바꾸면 이 탭 위에 경고가 뜹니다.<br>대기 시간은 답변 가능 시간(09~20시)만 셉니다. 분류 표시(긴급·취소 등)는 문구 속 단어로 자동 판단한 참고용입니다. 영어·한국어·중국어·일본어 외 언어는 '일반'으로 보일 수 있습니다. 답변 링크는 OTA가 발급한 임시 주소라 시간이 지나면 열리지 않을 수 있으니, 그땐 위의 채널 바로가기에서 메시지함을 열어 주세요.</p>`;
 }
 iqCard.seen = new Set();
 
@@ -2454,6 +2514,8 @@ document.addEventListener('click', async e => {
   else if (a === 'iqdone') iqSetDone(d.id, d.v === '1');
   else if (a === 'unpack') unpAck(d.id);
   else if (a === 'silack') silAck(d.id);
+  else if (a === 'wdis') wDismiss(d.id);
+  else if (a === 'wundo') wRestore(d.id);
   else if (a === 'cgrsv') {   // 미접수 경고 → 예약 탭 '날짜별'·체크인일·그 날짜
     const b = state.byDate; state.tab = 'rsv'; state.filter.scope = 'date'; b.basis = 'checkIn'; b.unit = 'day'; b.day = /^\d{4}-\d{2}-\d{2}$/.test(d.day || '') ? d.day : kstYmd(); b.key = '';
     renderChrome(); renderPane();

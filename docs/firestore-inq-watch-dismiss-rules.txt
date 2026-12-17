@@ -1,0 +1,30 @@
+    // ───── 메일 수신 점검 경고 '지우기' (2026-12-17 추가) ─────
+    // 게시된 규칙의 inqSilenceAcks 블록 바로 아래에 이 블록을 붙인다. 다른 규칙은 건드리지 않는다.
+    // 보스 결정(12-17): 지우기·되돌리기는 점장(관리자) 계정만. 누가·언제 지웠는지 남기고, 되돌리기 = 이 문서 삭제.
+    // 문서 id: 'sil:<채널>'(침묵 경고, 이번 침묵 구간만) 또는 'new:<발신 주소 키>'(처음 보는 주소 경고).
+    // 침묵 경고의 lastAt 은 지금 수집기가 기록한 그 채널의 마지막 수신 시각과 같아야 한다(가짜 시각으로 다음 구간까지 미리 지우기 불가).
+    match /inqWatchDismiss/{id} {
+      function wdNx() { return request.resource.data; }
+      function wdHbLast(src) { return get(/databases/$(database)/documents/config/inqHeartbeat).data.silence[src].lastAt; }
+      allow read: if isStaff();
+      allow create, update: if isAdmin()
+        && wdNx().keys().hasOnly(['kind', 'key', 'lastAt', 'by', 'byName', 'at'])
+        && wdNx().keys().hasAll(['kind', 'key', 'lastAt', 'by', 'byName', 'at'])
+        && wdNx().by == request.auth.uid
+        && wdNx().byName == myName()
+        && wdNx().at == request.time
+        && wdNx().lastAt is timestamp
+        && wdNx().key is string
+        && (
+          ( wdNx().kind == 'sil'
+            && wdNx().key in ['tripapp', 'tripmail', 'booking', 'agoda', 'expedia']
+            && id == 'sil:' + wdNx().key
+            && wdNx().lastAt == wdHbLast(wdNx().key) )
+          ||
+          ( wdNx().kind == 'new'
+            && wdNx().key.size() <= 120
+            && wdNx().key.matches('[*a-z0-9._%+-]+@[a-z0-9.-]+')
+            && id == 'new:' + wdNx().key )
+        );
+      allow delete: if isAdmin();
+    }
