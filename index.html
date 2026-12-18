@@ -681,14 +681,14 @@ function renderHandover(p = $('#pane')) {
 }
 
 /* ───────── 중요업무(별도 파일 workorder.js, 2026-12-08) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ───────── */
-const WO_VER = '20261216';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const WO_VER = '20261218';   // workorder.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const woSafe = (fn, fallback) => { try { return wo ? fn(wo) : fallback; } catch (e) { console.error('[workorder]', e); return fallback; } };
 function startWorkOrder() {
   const gen = ++woGen; woFailed = false;
   Promise.all([import(`./workorder.js?v=${WO_VER}`), import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js')])
     .then(([mod, fs]) => {
       if (gen !== woGen || !state.staff) return;   // 그 사이 로그아웃·재구독이 있었으면 버린다
-      wo = mod.start({ db, fs, me: () => state.staff, toast, refresh: woRefresh });
+      wo = mod.start({ db, fs, me: () => state.staff, toast, refresh: woRefresh, alert: woAlert });
       renderChrome(); if (state.tab === 'wo') renderPane();
     })
     .catch(e => { console.error('[workorder] load', e); if (gen !== woGen) return; woFailed = true; if (state.tab === 'wo') renderPane(); });
@@ -696,6 +696,14 @@ function startWorkOrder() {
 function stopWorkOrder() {
   woGen++; const w = wo; wo = null; woFailed = false; woSig = '';
   if (w) { try { w.stop(); } catch (e) { console.error('[workorder] stop', e); } }
+}
+/* 중요업무 완료 보고 도착(2026-12-18 보스 결정): 소리 + 콘솔이 가려져 있으면 바탕화면 알림.
+   잠금화면 노출 대비로 업무 제목·사람 이름은 넣지 않는다(제목에 고객 이름이 들어갈 수 있음). */
+function woAlert() {
+  chime('wo');
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('호텔어라운드 중요업무', { body: '완료 보고가 들어왔습니다. 콘솔에서 확인하고 종결해 주세요.', tag: 'wo-done', renotify: true }); } catch { }
+  }
 }
 function woRefresh() {
   const sig = woSafe(w => w.badge() + '|' + woOpenN() + '|' + w.banners().join(''), '');
@@ -829,6 +837,7 @@ function chime(kind) {
   if (ctx.state !== 'running') { state.audioBlocked = true; renderChrome(); return; }
   const t = ctx.currentTime;
   if (kind === 'new') { tone(ctx, 659.25, t, .55, .24); tone(ctx, 987.77, t + .2, .8, .24); }
+  else if (kind === 'wo') { tone(ctx, 783.99, t, .4, .2); tone(ctx, 1046.5, t + .16, .6, .2); }   // 중요업무 완료 보고: 예약 알림과 구별되는 짧은 상승음
   else { [523.25, 523.25, 659.25].forEach((f, i) => tone(ctx, f, t + i * .3, .45, .32)); }
 }
 document.addEventListener('pointerdown', () => { if (state.audioBlocked) { ensureAudio(); setTimeout(() => { if (alerts.ctx?.state === 'running') { state.audioBlocked = false; renderChrome(); } }, 200); } }, { capture: true });
@@ -2496,7 +2505,7 @@ document.addEventListener('click', async e => {
   if (a === 'wonew') return whubAsk(true);
   if (a === 'whclose') return whubAsk(false, true);
   if (a === 'whpick') return whubPick(d.v);
-  if (a === 'tab') { const tb = d.tab === 'ho' ? 'wo' : d.tab; if (d.tab === 'ho') state.woKind = 'ho'; state.tab = tb; if (tb === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (tb === 'guest') { guestShowToday(); markGuestSeen(); } if (tb === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
+  if (a === 'tab') { const tb = d.tab === 'ho' ? 'wo' : d.tab; if (d.tab === 'ho') state.woKind = 'ho'; if (d.kind === 'wo') state.woKind = 'wo'; state.tab = tb; if (tb === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (tb === 'guest') { guestShowToday(); markGuestSeen(); } if (tb === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
   else if (a === 'scope') { state.filter.scope = d.v; if (d.v === 'date') state.byDate.key = ''; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }

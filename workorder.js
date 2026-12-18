@@ -51,6 +51,13 @@ export const SLOTS = Array.from({ length: 144 }, (_, i) => `${String(Math.floor(
 /** 받는 사람 한 명의 상태: none(미확인) / seen(확인) / done(완료) */
 export function rcptState(w, uid) { const r = (w.rcpt || {})[uid]; return !r ? 'none' : r.doneAt ? 'done' : 'seen'; }
 
+/** 종결 대기(2026-12-18 보스 요청): 공개된 진행 건인데 받는 사람 모두가 완료 보고를 마쳤다 → 쓴 사람·점장이 확인하고 종결할 차례.
+ *  받는 사람이 없는(비정상) 문서는 종결 대기로 보지 않는다. 상태값(status)은 바꾸지 않고 화면에서만 판정한다. */
+export function awaitingClose(w) {
+  const ids = (w && w.toUids) || [];
+  return phase(w) === 'open' && ids.length > 0 && ids.every(id => rcptState(w, id) === 'done');
+}
+
 /** 몇 번 고쳤는지 */
 export const revOf = w => Number.isInteger(w?.rev) && w.rev > 0 ? w.rev : 0;
 /** 받는 사람의 확인·완료가 마지막 수정보다 먼저였나 */
@@ -143,7 +150,7 @@ const WO_CSS = `
 .wo-count{color:var(--ink2);font-weight:600;font-variant-numeric:tabular-nums}
 .wo-body{border-top:1px solid var(--line);padding:6px 18px 18px}
 .wo-note{margin:12px 0 0;padding:11px 14px;border-radius:14px;background:var(--surface2);font-size:14px;white-space:pre-wrap}
-.wo-note.bad{background:var(--rust-t);color:var(--rust-ink)}.wo-note.warn{background:var(--amber-t);color:var(--amber-ink)}
+.wo-note.bad{background:var(--rust-t);color:var(--rust-ink)}.wo-note.warn{background:var(--amber-t);color:var(--amber-ink)}.wo-note.ok{background:var(--glass-t);color:var(--glass-ink)}
 .wo-old{margin:8px 0 0;padding:0;list-style:none}
 .wo-old li{margin-top:8px;padding:11px 14px;border-radius:14px;border:1.5px dashed var(--line);font-size:13.5px;color:var(--ink2);white-space:pre-wrap}
 .wo-old b{display:block;color:var(--ink);font-size:14px;margin:2px 0}
@@ -178,6 +185,7 @@ const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
  * @param {() => object|null} ctx.me  현재 직원 {uid,name,role}
  * @param {(msg:string, ms?:number) => void} ctx.toast
  * @param {() => void} ctx.refresh  콘솔의 배지·경고·화면 다시 그리기
+ * @param {() => void} [ctx.alert]  완료 보고 도착 시 소리·바탕화면 알림(콘솔이 소리 켜짐·알림 허용 상태일 때만 실제로 울림)
  */
 export function start(ctx) {
   const { db, fs, toast } = ctx;
@@ -238,16 +246,20 @@ export function start(ctx) {
   function announce(next) {
     if (!S.primed) return;
     const u = me(); if (!u) return;
+    let ring = false;
     for (const w of next) {
       if (S.mine.has(w.id)) continue;
       const old = S.live.find(x => x.id === w.id), toMe = (w.toUids || []).includes(u.uid);
       if (toMe && w.released === true && (!old || old.released !== true)) { toast(w.urgent ? '긴급 중요업무가 도착했습니다. 중요업무(인계포함) 탭에서 확인해 주세요.' : '새 중요업무가 도착했습니다. 중요업무(인계포함) 탭에서 확인해 주세요.', 7000); continue; }
       if (toMe && old && revOf(w) > revOf(old)) toast(`‘${w.title}’ 중요업무 내용이 수정됐습니다. 다시 확인해 주세요.`, 8000);
-      if (!old || w.fromUid !== u.uid) continue;
-      for (const id of w.toUids || []) {
-        if (rcptState(w, id) === 'done' && rcptState(old, id) !== 'done') toast(`${(w.toNames || {})[id] || '받는 사람'}님이 ‘${w.title}’ 완료를 보고했습니다.`, 6000);
-      }
+      if (!old || !manages(w, u)) continue;   // 완료 보고 알림: 종결 권한이 있는 쓴 사람·점장(2026-12-18)
+      const newly = (w.toUids || []).filter(id => rcptState(w, id) === 'done' && rcptState(old, id) !== 'done');
+      if (!newly.length) continue;
+      const who = newly.map(id => (w.toNames || {})[id] || '받는 사람').join(', ');
+      toast(awaitingClose(w) ? `${who}님이 ‘${w.title}’ 완료를 보고했습니다. 모두 끝났으니 확인하고 종결해 주세요.` : `${who}님이 ‘${w.title}’ 완료를 보고했습니다.`, 8000);
+      ring = true;
     }
+    if (ring) { try { ctx.alert?.(); } catch (e) { console.error('[workorder] alert', e); } }   // 소리·바탕화면 알림은 한 번에 한 번
     for (const old of S.live) {
       if (next.some(n => n.id === old.id) || S.mine.has(old.id)) continue;
       if ((old.toUids || []).includes(u.uid) && old.released === true) toast('받은 중요업무 1건이 끝났습니다(종결 또는 취소). 지난 건에서 볼 수 있습니다.', 6000);
@@ -472,7 +484,8 @@ export function start(ctx) {
     if (S.view === 'past') return S.past;
     if (S.view === 'in') return S.live.filter(w => (w.toUids || []).includes(u.uid) && w.released === true);
     if (S.view === 'sched') return S.live.filter(w => phase(w) === 'scheduled').sort((x, y) => ms(x.releaseAt) - ms(y.releaseAt));
-    return S.live.filter(w => phase(w) === 'open' && (gm() || w.fromUid === u.uid));   // sent: 점장=공개된 진행 건 전체, 그 외=내가 보낸 건
+    const sent = S.live.filter(w => phase(w) === 'open' && (gm() || w.fromUid === u.uid));   // sent: 점장=공개된 진행 건 전체, 그 외=내가 보낸 건
+    return [...sent.filter(awaitingClose), ...sent.filter(w => !awaitingClose(w))];   // 종결 대기를 맨 위로(각 묶음 안의 순서는 그대로)
   }
   const dueLate = w => phase(w) === 'open' && isYmd(w.due) && w.due < today() && (w.toUids || []).some(id => rcptState(w, id) !== 'done');
   function dotHtml(w, id) {
@@ -498,7 +511,8 @@ export function start(ctx) {
       out.push(`<span class="wo-pill ${late ? 'bad' : 'warn'}">${CLOCK}${late ? '공개 지연 · ' : ''}${esc(whenLong(w.releaseAt))} 공개</span>`);
     } else if (p === 'open') {
       const mine = (w.toUids || []).includes(u.uid);
-      if (mine) { const st = rcptState(w, u.uid); out.push(`<span class="wo-pill ${st === 'none' ? 'warn' : st === 'seen' ? 'sea' : 'ok'}">${st === 'none' ? '확인 전' : st === 'seen' ? '진행 중' : '완료 보고함'}</span>`); }
+      if (manages(w, u) && awaitingClose(w)) out.push('<span class="wo-pill ok">종결 대기</span>');
+      else if (mine) { const st = rcptState(w, u.uid); out.push(`<span class="wo-pill ${st === 'none' ? 'warn' : st === 'seen' ? 'sea' : 'ok'}">${st === 'none' ? '확인 전' : st === 'seen' ? '진행 중' : '완료 보고함'}</span>`); }
       else out.push('<span class="wo-pill sea">진행 중</span>');
     } else out.push(`<span class="wo-pill${p === 'closed' ? ' ok' : ''}">${p === 'closed' ? '종결' : '취소'}</span>`);
     if (w.urgent) out.push('<span class="wo-pill bad">긴급</span>');
@@ -524,6 +538,7 @@ export function start(ctx) {
       if (can('close', w, u)) a.push(btn('close', '확인하고 종결'));
       if (can('cancel', w, u)) { const asking = S.ask === 'x' + w.id; a.push(btn('cancel', asking ? '한 번 더 누르면 취소합니다' : (p === 'scheduled' ? '예약 취소' : '중요업무 취소'), asking ? 'danger' : 'ghost')); }
       if (p === 'open' && manages(w, u) && (w.toUids || []).some(id => rcptState(w, id) !== 'done')) a.push('<p class="wo-hint">모두 완료하지 않아도 종결할 수 있습니다.</p>');
+      const waitNote = manages(w, u) && awaitingClose(w) ? '<div class="wo-note ok">받는 사람 모두 완료를 보고했습니다. 결과를 확인하고 ‘확인하고 종결’을 눌러 주세요.</div>' : '';
       const rows = p === 'scheduled' ? '' : `<ul class="wo-rl">${(w.toUids || []).map(id => { const r = (w.rcpt || {})[id]; return `<li>${dotHtml(w, id)}<span><b>${esc((w.toNames || {})[id] || '?')}</b> · ${STLABEL[rcptState(w, id)]}${beforeEdit(w, id) ? ' <span class="wo-edited">(수정 전 내용 기준)</span>' : ''}</span>${r ? `<span class="wo-when">확인 ${esc(stamp(r.seenAt))}${r.doneAt ? ` · 완료 ${esc(stamp(r.doneAt))}` : ''}</span>` : ''}${r && r.result ? `<span class="wo-res">결과: ${esc(r.result)}</span>` : ''}</li>`; }).join('')}</ul>`;
       const lg = S.logs.get(w.id);
       const logHtml = !lg ? '' : `<div class="wo-log"><span class="wo-lab">기록</span>${lg.loading ? '<p class="wo-hint">불러오는 중입니다.</p>' : lg.error ? '<p class="wo-hint">기록을 불러오지 못했습니다. 카드를 닫았다가 다시 열어 주세요.</p>' : !lg.rows.length ? '<p class="wo-hint">기록이 없습니다.</p>' : `<ol>${[...lg.rows].reverse().map(r => `<li>${esc(stamp(r.at))} ${esc(r.name)} ${esc(LOG_LABEL[r.action] || r.action)}${r.note ? ': ' + esc(r.note) : ''}</li>`).join('')}</ol>`}</div>`;
@@ -535,7 +550,7 @@ export function start(ctx) {
           : `<ul class="wo-old">${v.rows.map(r => `<li>${esc(stamp(r.at))} ${esc(r.name)}님이 고치기 전<b>${esc(r.title)}</b>${r.memo ? esc(r.memo) : '(내용 없음)'}\n기한 ${r.due ? esc(md(r.due)) : '없음'}${r.urgent ? ' · 긴급' : ''}</li>`).join('')}</ul>`;
         oldHtml = `<div class="wo-actions"><button type="button" class="wo-b ghost small" data-wo="old" data-id="${esc(w.id)}" data-fk="old-${esc(w.id)}" aria-expanded="${shown}">${shown ? '수정 전 내용 접기' : `수정 전 내용 보기 (${revOf(w)})`}</button></div>${list}`;
       }
-      body = `<div class="wo-body">${sealNote}${w.memo ? `<div class="wo-note">${esc(w.memo)}</div>` : ''}${oldHtml}${rows}${a.length ? `<div class="wo-actions">${a.join('')}</div>` : ''}${logHtml}</div>`;
+      body = `<div class="wo-body">${sealNote}${waitNote}${w.memo ? `<div class="wo-note">${esc(w.memo)}</div>` : ''}${oldHtml}${rows}${a.length ? `<div class="wo-actions">${a.join('')}</div>` : ''}${logHtml}</div>`;
     }
     return `<article class="wo-card${p === 'scheduled' ? ' sealed' : ''}${w.urgent ? ' urgent' : ''}"><button type="button" class="wo-head" data-wo="toggle" data-id="${esc(w.id)}" data-fk="t-${esc(w.id)}" aria-expanded="${open}"><span class="wo-ttl">${esc(w.title)}</span>
       <span class="wo-meta">${pillsHtml(w)}</span>${whoHtml(w)}</button>${body}</article>`;
@@ -636,6 +651,8 @@ export function start(ctx) {
       const mine = S.live.filter(w => w.released === true && (w.toUids || []).includes(u.uid));
       const urg = mine.filter(w => w.urgent && rcptState(w, u.uid) === 'none').length;
       if (urg) out.push(`<div class="banner b-bad" role="alert"><div class="grow"><b>확인하지 않은 긴급 중요업무 ${urg}건</b></div>${go}</div>`);
+      const wait = S.live.filter(w => manages(w, u) && awaitingClose(w)).length;
+      if (wait) out.push(`<div class="banner b-info"><div class="grow"><b>완료 보고가 들어와 종결을 기다리는 중요업무 ${wait}건</b> — 결과를 확인하고 종결해 주세요.</div><button data-act="tab" data-tab="wo" data-kind="wo" data-wo="view" data-k="sent">보기</button></div>`);
       const late = S.live.filter(w => dueLate(w) && (manages(w, u) || ((w.toUids || []).includes(u.uid) && rcptState(w, u.uid) !== 'done'))).length;
       if (late) out.push(`<div class="banner b-warn"><div class="grow"><b>기한이 지난 중요업무 ${late}건</b></div>${go}</div>`);
       {
