@@ -2475,7 +2475,7 @@ function renderAccounts() {
     <form class="card" id="nf"><b>직원 추가</b>
     <div class="tools" style="margin-top:12px"><input class="field grow" id="nn" placeholder="이름" required maxlength="20"><input class="field grow" id="ni" placeholder="로그인 아이디 (영문·숫자)" required autocapitalize="none" pattern="[A-Za-z0-9._-]{3,20}">
     <select class="field" id="nt"><option>매니저</option><option>부점장</option><option>점장</option></select></div>
-    <div class="tools"><input class="field grow" id="np" type="password" placeholder="임시 비밀번호 (8자 이상)" minlength="8" required autocomplete="new-password"><button class="mini-btn" style="min-height:44px">계정 만들기</button></div>
+    <div class="tools"><input class="field grow" id="np" type="password" placeholder="임시 비밀번호 (10자 이상)" minlength="10" required autocomplete="new-password"><button class="mini-btn" style="min-height:44px">계정 만들기</button></div>
     <p style="color:var(--ink2);font-size:12.5px;margin:0">비밀번호를 잊은 직원은 계정을 중지한 뒤 새 아이디로 다시 등록하거나, Firebase 콘솔에서 재설정합니다. 중지 즉시 모든 데이터 접근이 막힙니다.</p></form>`;
   $('#nf').onsubmit = async e => {
     e.preventDefault(); const btn = $('#nf button'); btn.disabled = true;
@@ -2541,7 +2541,7 @@ function pwDialog() {
   const dlg = $('#dlg');
   dlg.innerHTML = `<form method="dialog" id="pf"><h2 style="margin:0 0 12px;font-size:19px">비밀번호 변경</h2>
     <label class="sr" for="p0">현재 비밀번호</label><input class="field" style="width:100%;margin-bottom:10px" id="p0" type="password" placeholder="현재 비밀번호" autocomplete="current-password" required>
-    <label class="sr" for="p1">새 비밀번호</label><input class="field" style="width:100%" id="p1" type="password" placeholder="새 비밀번호 (8자 이상)" minlength="8" autocomplete="new-password" required>
+    <label class="sr" for="p1">새 비밀번호</label><input class="field" style="width:100%" id="p1" type="password" placeholder="새 비밀번호 (10자 이상)" minlength="10" autocomplete="new-password" required>
     <div class="err" id="pe" role="alert"></div><button class="btn" id="pok" type="submit" value="ok">변경</button><button class="btn ghost" type="button" id="pcx">취소</button></form>`;
   dlg.showModal();
   $('#pcx').onclick = () => dlg.close();
