@@ -57,9 +57,9 @@ const digits = v => String(v || '').replace(/\D/g, '');
  *  그 뒤 호텔스토리 메일이 checkIn 을 바꾸면 자동으로 무시된다(메일 우선). index.html 의 effDates 와 같은 규칙이어야 한다. */
 export const effCheckIn = r => (r && r.manualCheckIn && r.manualCheckOut && r.manualFrom === r.checkIn) ? r.manualCheckIn : (r && r.checkIn);
 /** 운영일 예약: 저장된 체크인이 그 날인 건(A)과 수동 체크인이 그 날인 건(B)을 합치고, 유효 체크인이 운영일인 것만 남긴다. */
-export function mergeRsv(a, b, day) {
-  const m = new Map();
-  for (const r of [...(a || []), ...(b || [])]) if (r && r.id != null && effCheckIn(r) === day) m.set(r.id, r);
+export function mergeRsv(a, b, day, gone) {
+  const m = new Map();   // gone: 호텔스토리에서 중복 입력으로 삭제했다고 기록된 접수번호(rsvDupAcks, 삭제 메일이 오지 않아 콘솔에 남아 있다) — 집계에서 뺀다
+  for (const r of [...(a || []), ...(b || [])]) if (r && r.id != null && effCheckIn(r) === day && !(gone && gone.has(r.id))) m.set(r.id, r);
   return [...m.values()];
 }
 
@@ -190,12 +190,15 @@ export function start(ctx) {
 
   function subscribe() {
     unsubs.splice(0).forEach(f => { try { f(); } catch (e) { console.error(e); } });
-    S.day = opDay(now()); S.rsv = null; S.rsvA = null; S.rsvB = null; S.gl = null; S.acks = []; S.acksLoaded = false; S.err = {};
+    S.day = opDay(now()); S.rsv = null; S.rsvA = null; S.rsvB = null; S.dupDel = new Set(); S.gl = null; S.acks = []; S.acksLoaded = false; S.err = {};
     const day = S.day;
     try {
-      const comb = () => { if (S.rsvA && S.rsvB) { S.rsv = mergeRsv(S.rsvA, S.rsvB, day); delete S.err.rsv; } safeRefresh(); };
+      const comb = () => { if (S.rsvA && S.rsvB) { S.rsv = mergeRsv(S.rsvA, S.rsvB, day, S.dupDel); delete S.err.rsv; } safeRefresh(); };
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'reservations'), fs.where('checkIn', '==', day)),
         s => { if (day !== S.day) return; S.rsvA = s.docs.map(read); comb(); }, fail('rsv')));
+      // 중복 입력 삭제 기록. 못 읽으면 삭제 반영 없이(=예약이 더 많게, 안전한 쪽) 계산한다.
+      unsubs.push(fs.onSnapshot(fs.collection(db, 'rsvDupAcks'),
+        s => { S.dupDel = new Set(s.docs.map(read).filter(a => a.resolution === 'deleted' && a.deletedId).map(a => a.deletedId)); comb(); }, e => { console.error('[checkin-gap] dupAcks', e); S.dupDel = new Set(); comb(); }));
       // 수동 일정변경으로 오늘로 옮겨 온 건. 이 조회가 실패하면 '계산하지 못함'으로 보인다(조용히 빠지지 않게).
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'reservations'), fs.where('manualCheckIn', '==', day)),
         s => { if (day !== S.day) return; S.rsvB = s.docs.map(read); comb(); }, fail('rsv')));

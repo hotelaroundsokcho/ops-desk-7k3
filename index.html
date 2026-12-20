@@ -646,7 +646,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); ygAlert.exp.clear(); state.dupIds = new Set(); state.dupGroups = []; state.dupKey = undefined; state.dupSeen = new Set(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); ygAlert.exp.clear(); state.dupIds = new Set(); state.dupGroups = []; state.dupAcks = new Map(); state.dupAckErr = false; state.dupGone = new Set(); state.dupKey = undefined; state.dupSeen = new Set(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -655,6 +655,8 @@ function startData() {
   unsubs.push(onSnapshot(query(R, orderBy('lastEventAt', 'desc'), limit(150)), s => { state.list = s.docs.map(d => ({ id: d.id, ...d.data() })); state.listLoaded = true; renderChrome(); renderList(); }, onErr));
   unsubs.push(onSnapshot(query(collection(db, 'unparsed'), where('resolved', '==', false)), s => { state.unparsed = s.docs.map(d => ({ id: d.id, ...d.data() })); renderChrome(); if (state.tab === 'unp') renderPane(); }, onErr));
   unsubs.push(onSnapshot(doc(db, 'config', 'heartbeat'), s => { state.heartbeat = s.exists() ? s.data() : null; state.hbLoaded = true; renderChrome(); }, onErr));
+  // 중복 의심 처리 기록(2026-12-20). 실패해도 콘솔 전체가 막히면 안 되므로 onErr 를 쓰지 않는다 — 기록을 못 읽으면 중복 의심이 그대로 보일 뿐이다.
+  unsubs.push(onSnapshot(query(collection(db, 'rsvDupAcks'), orderBy('at', 'desc'), limit(200)), s => { state.dupAcks = new Map(s.docs.map(d => [d.id, { id: d.id, ...d.data() }])); state.dupAckErr = false; renderList(); }, e => { console.error('[dup] acks', e); state.dupAckErr = true; renderList(); }));
   startGuestLogs();
   startInquiries();
   startYeogi();
@@ -812,7 +814,7 @@ function renderTaxInv() {
 
 /* ───────── 19시 체크인 미접수 경고(별도 파일 checkin-gap.js, 2026-12-13) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ─────────
    오늘 체크인 예약 수와 게스트 체크인 접수 수를 채널별로 비교해 19:00~03:00 상단에 경고. 이름 매칭 없음. 자세한 계산은 checkin-gap.js 머리말. */
-const CG_VER = '20261220a';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+const CG_VER = '20261220b';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const cgSafe = (fn, fallback) => { try { return cg ? fn(cg) : fallback; } catch (e) { console.error('[checkin-gap]', e); return fallback; } };
 function startCheckinGap() {
   const gen = ++cgGen; cgFailed = false;
@@ -958,15 +960,19 @@ const effDates = r => (r && r.manualCheckIn && r.manualCheckOut && r.manualFrom 
 const nightsOf = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
 const findRsv = no => state.list.find(x => x.id === no) || state.pending.find(x => x.id === no) || ((state.byDate && state.byDate.rows) || []).find(x => x.id === no);
 /* 중복 의심: 취소가 아닌 예약 중 채널·채널예약번호·유효 체크인·객실종류가 모두 같은 건이 2개 이상. (다객실 예약이 건별로 나뉘어 들어오면 정상일 수 있어 '의심'으로만 표시) */
+const dupKeyOf = g => g.map(x => x.id).sort().join('_');
+/* 처리 기록(rsvDupAcks/{묶음 키}): 키 = 묶음에 든 접수번호를 정렬해 '_' 로 이은 것. 묶음 구성이 바뀌면(같은 번호로 새 중복 입력) 키가 달라져 다시 뜬다.
+   resolution 'deleted' = 호텔스토리에서 deletedId 를 삭제함 → 그 건은 중복 계산·체크인 미접수 집계에서 빠진다. 'keep' = 다객실 등 정상이라 둘 다 유지. */
+function dupGone() { const g = new Set(); for (const a of (state.dupAcks || new Map()).values()) if (a.resolution === 'deleted' && a.deletedId) g.add(a.deletedId); return g; }
 function dupGroups() {
-  const m = new Map(), seen = new Set();
+  const m = new Map(), seen = new Set(), gone = dupGone(); state.dupGone = gone;
   for (const r of [...state.pending, ...state.list]) {
-    if (!r || seen.has(r.id)) continue; seen.add(r.id);
+    if (!r || seen.has(r.id) || gone.has(r.id)) continue; seen.add(r.id);
     if (r.status === 'CANCELLED' || !r.channelResNo) continue;
     const k = [r.channel, r.channelResNo, effDates(r).checkIn, r.roomType || ''].join('|');
     (m.get(k) || m.set(k, []).get(k)).push(r);
   }
-  return [...m.values()].filter(g => g.length >= 2);
+  return [...m.values()].filter(g => g.length >= 2).filter(g => { const a = (state.dupAcks || new Map()).get(dupKeyOf(g)); return !(a && a.resolution === 'keep'); });
 }
 const dur = m => m < 1 ? '방금' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간` : `${Math.floor(m / 1440)}일`;
 const pill = (t, c = '') => `<span class="pill ${c}">${t}</span>`;
@@ -1141,7 +1147,7 @@ function rowHtml(r) {
   const pax = `성인 ${r.adults || 0}${r.children ? ` · 아동 ${r.children}` : ''}`;
   const canToggle = need || admin;
   const ef = effDates(r), td = todayStr(), flag = (need && ef.checkIn && ef.checkIn < td ? '<span class="tag t-past">체크인 지남</span>' : need && ef.checkIn === td ? '<span class="tag t-today">오늘 체크인</span>' : '')
-    + (ef.manual ? '<span class="tag t-change">일정 수동변경</span>' : '') + (state.dupIds && state.dupIds.has(r.id) ? '<span class="tag t-past">중복 의심</span>' : '');
+    + (ef.manual ? '<span class="tag t-change">일정 수동변경</span>' : '') + (state.dupIds && state.dupIds.has(r.id) ? '<span class="tag t-past">중복 의심</span>' : '') + (state.dupGone && state.dupGone.has(r.id) ? '<span class="tag t-change">중복 삭제됨</span>' : '');
   const chk = `<button class="chk ${state.busy.has(r.id) ? 'busy' : ''}" role="checkbox" aria-checked="${!need}" ${canToggle ? '' : 'aria-disabled="true"'} data-act="check" data-no="${esc(r.id)}">
       <span class="box">${I.check}</span><span>${need ? `<b>${lab}</b><small>완료하면 체크</small>` : `<b>${esc(r.pmsCheckedByName || '')}</b><small>${fmtT(ms(r.pmsCheckedAt))} 반영 완료</small>`}</span></button>`;
   return `<article tabindex="0" class="row ${need ? 'need' : 'done'} ${cancel ? 'cancel' : ''}" data-act="open" data-no="${esc(r.id)}" aria-expanded="${state.open === r.id}">
@@ -1355,8 +1361,40 @@ function dupRefresh() {
   }
 }
 function dupBannerHtml() {
-  const g = state.dupGroups || []; if (!g.length) return '';
-  return `<div class="note" role="status" style="margin:0 0 12px"><b>중복 의심 ${g.length}건</b> · 같은 채널예약번호로 입력된 예약이 둘 이상입니다. 호텔스토리에서 확인하고 중복이면 한 건을 삭제해 주세요. ${g.map(x => esc(x[0].guestName || '') + ' (' + x.map(r => esc(r.id)).join(', ') + ')').join(' / ')}</div>`;
+  const g = state.dupGroups || [], acks = [...(state.dupAcks || new Map()).values()].filter(a => (a.ids || []).some(id => state.list.some(r => r.id === id) || state.pending.some(r => r.id === id))), admin = state.staff && state.staff.role === 'admin';
+  const one = x => { const k = dupKeyOf(x); return `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px"><span style="flex:1 1 220px">${esc(x[0].guestName || '')} · ${esc(x[0].channel || '')} · ${x.map(r => esc(r.id)).join(', ')}</span>
+    <button class="chk" style="width:auto;flex:none" role="checkbox" aria-checked="false" data-act="dupchk" data-key="${esc(k)}"><span class="box" aria-hidden="true">${I.check}</span><span><b>중복 처리 완료</b><small>호텔스토리에서 정리했으면 체크</small></span></button></div>`; };
+  const done = acks.length ? `<details style="margin:0 0 12px;font-size:13.5px"><summary style="cursor:pointer;color:var(--ink2)">처리한 중복 의심 ${acks.length}건</summary>${acks.map(a => `<div style="margin-top:6px">${esc((a.ids || []).join(', '))} · ${a.resolution === 'deleted' ? esc(a.deletedId) + ' 삭제' : '다객실 등 정상(둘 다 유지)'} · ${esc(a.byName || '')} ${fmtT(ms(a.at))}${admin ? ` <button class="mini-btn" data-act="dupundo" data-key="${esc(a.id)}">처리 취소</button>` : ''}</div>`).join('')}</details>` : '';
+  const err = state.dupAckErr ? '<div class="note" role="status" style="margin:0 0 12px">중복 처리 기록을 읽지 못해 이미 처리한 건도 보일 수 있습니다. 새로고침해 주세요.</div>' : '';
+  if (!g.length) return err + done;
+  return `${err}<div class="note" role="status" style="margin:0 0 12px"><b>중복 의심 ${g.length}건</b> · 같은 채널예약번호로 입력된 예약이 둘 이상입니다. 호텔스토리에서 확인하고 중복이면 한 건을 삭제한 뒤 체크해 주세요.${g.map(one).join('')}</div>${done}`;
+}
+function dupAckDialog(key) {
+  const g = (state.dupGroups || []).find(x => dupKeyOf(x) === key); if (!g) return toast('이미 처리됐거나 구성이 바뀐 중복입니다. 목록을 확인해 주세요.');
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<form method="dialog" id="daf"><h2 style="margin:0 0 10px;font-size:19px">중복 처리 완료</h2>
+    <p style="margin:0 0 10px;color:var(--ink2);font-size:14px">${esc(g[0].guestName || '')} 님 같은 예약번호(${esc(g[0].channelResNo)})로 입력된 접수번호입니다. 호텔스토리에서 실제로 처리한 내용을 고르세요. 삭제 메일은 오지 않아 콘솔이 스스로 알 수 없습니다.</p>
+    <fieldset style="border:0;padding:0;margin:0 0 6px">${g.map((r, i) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="dar" value="del:${esc(r.id)}" ${i === 0 ? 'required' : ''}> <b class="mono">${esc(r.id)}</b> 를 호텔스토리에서 삭제했습니다</label>`).join('')}
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="dar" value="keep"> 삭제하지 않았습니다 — 다객실 등 정상 예약이라 모두 유지합니다</label></fieldset>
+    <div class="err" id="dae" role="alert"></div><button class="btn" type="submit">처리 완료 기록</button><button class="btn ghost" type="button" id="dax">취소</button></form>`;
+  dlg.showModal();
+  $('#dax').onclick = () => dlg.close();
+  $('#daf').onsubmit = async ev => {
+    ev.preventDefault(); const v = (new FormData($('#daf'))).get('dar'); if (!v) { $('#dae').textContent = '처리한 내용을 골라 주세요.'; return; }
+    const btn = ev.submitter || $('#daf button[type=submit]'); btn.disabled = true; $('#dae').textContent = '';
+    try { await dupAckSave(g, v); dlg.close(); }
+    catch (x) { console.error('[dup] ack', x); btn.disabled = false; $('#dae').textContent = x.code === 'permission-denied' ? '기록하지 못했습니다. 다른 담당자가 이미 기록했거나 권한이 없습니다. 목록을 새로 확인해 주세요.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.'; }
+  };
+}
+async function dupAckSave(g, v) {
+  const u = state.staff; if (!u) throw new Error('no staff'); const key = dupKeyOf(g), del = v.startsWith('del:') ? v.slice(4) : '';
+  await setDoc(doc(db, 'rsvDupAcks', key), { key, ids: g.map(x => x.id).sort(), resolution: del ? 'deleted' : 'keep', deletedId: del, by: u.uid, byName: u.name || '', at: serverTimestamp() });
+  toast(del ? `${del} 삭제 처리를 기록했습니다.` : '정상 예약으로 기록했습니다.');
+}
+async function dupAckUndo(key) {
+  if (!confirm('이 중복 처리 기록을 취소합니다. 중복 의심 안내가 다시 나타납니다. 계속할까요?')) return;
+  try { await deleteDoc(doc(db, 'rsvDupAcks', key)); toast('처리 기록을 취소했습니다.'); }
+  catch (e) { console.error('[dup] undo', e); toast(e.code === 'permission-denied' ? '점장만 취소할 수 있습니다.' : '취소하지 못했습니다. 다시 시도해 주세요.'); }
 }
 function renderList() {
   dupRefresh();
@@ -2890,6 +2928,8 @@ document.addEventListener('click', async e => {
   if (!el) return;
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
+  if (a === 'dupchk') { e.stopPropagation(); return dupAckDialog(d.key); }
+  if (a === 'dupundo') { e.stopPropagation(); return dupAckUndo(d.key); }
   if (a === 'rsvdates') { e.stopPropagation(); return rsvDatesDialog(d.no); }
   if (a === 'rsvdatesclear') { e.stopPropagation(); return rsvDatesClear(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
