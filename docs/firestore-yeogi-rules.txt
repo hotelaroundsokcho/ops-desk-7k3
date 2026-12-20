@@ -1,0 +1,26 @@
+    // ───── 여기어때 예약확인 메일 (2026-12-20 추가) ─────
+    // 게시된 규칙의 마지막 match /{document=**} 차단 블록 바로 앞에 이 블록을 붙인다. 다른 규칙은 건드리지 않는다.
+    // 문서는 예약 수집기 GAS(서비스 계정, 규칙 우회)만 만든다. 콘솔 직원은 읽기만.
+    // 점장(관리자)만 '직접 확인'(채널예약번호를 다르게 입력해 자동 연결이 안 된 건 닫기)과 그 되돌리기를 할 수 있다.
+    //   - 바꿀 수 있는 필드는 manualAt·manualBy·manualByName·manualNote 4개뿐(넣기 또는 4개 모두 지우기).
+    //   - 넣을 때: 본인 uid·이름, 서버 시각, 메모 2~80자.
+    match /yeogiMails/{id} {
+      function ygNx() { return request.resource.data; }
+      function ygKeys() { return ['manualAt', 'manualBy', 'manualByName', 'manualNote']; }
+      allow read: if isStaff();
+      allow update: if isAdmin()
+        && ygNx().diff(resource.data).affectedKeys().hasOnly(ygKeys())
+        && (
+          ( ygNx().keys().hasAll(ygKeys())
+            && ygNx().manualBy == request.auth.uid
+            && ygNx().manualByName == myName()
+            && ygNx().manualAt == request.time
+            && ygNx().manualNote is string
+            && ygNx().manualNote.size() >= 2 && ygNx().manualNote.size() <= 80 )
+          ||
+          ( !ygNx().keys().hasAny(ygKeys()) )
+        );
+      match /events/{e} {
+        allow read: if isStaff();
+      }
+    }

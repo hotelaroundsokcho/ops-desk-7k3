@@ -312,6 +312,16 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .hist{margin:16px 0 0;padding:0;list-style:none;font-size:13px;color:var(--ink2)}
 .hist li{position:relative;margin:0;padding:3px 0 3px 18px}
 .hist li::before{content:"";position:absolute;left:3px;top:11px;width:6px;height:6px;border-radius:50%;background:var(--ink3)}
+.yg-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.yg-act .mini-btn,.yg-act .linkbtn{margin:0;min-height:38px;font-size:13.5px}
+.yg-act .gcopy{width:auto;margin:0;padding:0 14px;min-height:38px;gap:6px;font-weight:600;font-size:13.5px;color:var(--ink);background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);border-radius:999px;display:inline-flex}
+.yg-st{display:flex;align-items:center;gap:10px;min-height:54px;padding:6px 18px;border-radius:18px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line)}
+.yg-st b{display:block;font-size:14.5px} .yg-st small{display:block;color:var(--ink2);font-size:12px;line-height:1.35}
+.row.need .yg-st{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)} .row.need .yg-st b,.row.need .yg-st small{color:var(--amber-ink)}
+.row.need.cancel .yg-st{background:var(--rust-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--rust) 60%,transparent)} .row.need.cancel .yg-st b,.row.need.cancel .yg-st small{color:var(--rust-ink)}
+.yg-money{font-variant-numeric:tabular-nums}
+.yg-sec{margin:22px 4px 8px;font-size:13px;font-weight:700;color:var(--ink2)}
+.seg button .yg-n{display:inline-grid;place-items:center;min-width:20px;height:20px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--rust);color:var(--on-rust);font-size:11.5px;font-weight:800}
 .linkbtn{display:inline-flex;align-items:center;min-height:42px;padding:0 16px;margin-top:14px;border-radius:999px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);text-decoration:none;color:var(--ink);font-weight:600;font-size:14px}
 
 /* 빈 상태 · 카드 · 통계 */
@@ -487,7 +497,7 @@ dialog::backdrop{background:rgba(8,20,28,.5);backdrop-filter:blur(4px)}
 <script type="module">
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, writeBatch, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, collection, doc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, writeBatch, setDoc, updateDoc, deleteDoc, serverTimestamp, deleteField } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ───────── 설정 (README 3번에서 Firebase 값으로 교체) ───────── */
 const FIREBASE_CONFIG = { apiKey: 'AIzaSyBq8Bl5dxD2P_0PJhRfJ7w4mPLpJI8Wo8Q', authDomain: 'hotel-around-rsv.firebaseapp.com', projectId: 'hotel-around-rsv', appId: '1:937935595319:web:6f48d003c308b98f521cb2' };
@@ -534,6 +544,7 @@ const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
   pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, wDis: new Map(), wDisErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  yg: [], ygLoaded: false, ygErr: false, ygShowDone: false, ygBusy: new Set(),
   filter: { scope: 'pending', channel: '', q: '' }, byDate: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0, show: 200 }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
   soundOn: true, audioBlocked: false, menu: false, loAsk: false
@@ -630,7 +641,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -641,6 +652,7 @@ function startData() {
   unsubs.push(onSnapshot(doc(db, 'config', 'heartbeat'), s => { state.heartbeat = s.exists() ? s.data() : null; state.hbLoaded = true; renderChrome(); }, onErr));
   startGuestLogs();
   startInquiries();
+  startYeogi();
   if (state.staff.role === 'admin') unsubs.push(onSnapshot(collection(db, 'staff'), s => { state.staffList = s.docs.map(d => ({ id: d.id, ...d.data() })); if (state.tab === 'acc') renderPane(); }, onErr));
   if (state.staff.role === 'admin') startSignups();
   startHandover();
@@ -881,7 +893,7 @@ function fireAlert(fresh) {
 }
 setInterval(() => {
   if (!state.started || !state.staff) return;
-  const stale = state.pending.filter(d => Date.now() - ms(d.lastEventAt) > REPEAT_AFTER_MIN * 60000);
+  const stale = [...state.pending.filter(d => Date.now() - ms(d.lastEventAt) > REPEAT_AFTER_MIN * 60000), ...ygOpen().filter(y => !y.quiet && Date.now() - ms(y.lastMailAt) > REPEAT_AFTER_MIN * 60000 && Date.now() - ms(y.lastMailAt) < 6 * 3600e3)];   // 여기어때: 메일 도착 5분~6시간 사이 미처리면 반복음(그 뒤에는 상단 경고만)
   if (stale.length && Date.now() - alerts.lastUrgent > 60000) { alerts.lastUrgent = Date.now(); chime('urgent'); }
   renderChrome(); if (!document.hidden) renderList();
   if (state.tab === 'inq' && !document.hidden) iqTick();
@@ -890,7 +902,7 @@ setInterval(() => {
 }, 20000);
 let flash = false;
 setInterval(() => {
-  const n = state.pending.length, base = 'AROUND SOKCHO 통합운영콘솔';
+  const n = state.pending.length + ygOpen().length, base = 'AROUND SOKCHO 통합운영콘솔';
   if (n && document.hidden) { flash = !flash; document.title = flash ? `● 미반영 ${n}건` : base; } else if (document.title !== base) document.title = base;
 }, 1200);
 
@@ -1043,7 +1055,7 @@ function renderChrome() {
 
   const b = [];
   if (!hb.ok) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow">${esc(hb.long)}</div></div>`);
-  if (state.unparsed.length) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow">읽지 못한 호텔스토리 메일이 <b>${state.unparsed.length}건</b> 있습니다. 해당 예약은 호텔스토리 메일에서 직접 확인해 주세요.</div><button data-act="tab" data-tab="unp">확인</button></div>`);
+  if (state.unparsed.length) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow">읽지 못한 예약 메일(호텔스토리·여기어때)이 <b>${state.unparsed.length}건</b> 있습니다. 해당 예약은 원문 메일에서 직접 확인해 주세요.</div><button data-act="tab" data-tab="unp">확인</button></div>`);
   if (!state.soundOn) b.push(`<div class="banner b-warn">${I.bellOff}<div class="grow"><b>소리가 꺼져 있습니다.</b> 새 예약이 들어와도 화면 표시만 됩니다.</div><button data-act="sound">켜기</button></div>`);
   if (state.audioBlocked) b.push(`<div class="banner b-warn">${I.bellOff}<div class="grow"><b>브라우저가 소리를 막았습니다.</b> 화면을 한 번 누르면 알림음이 켜집니다.</div></div>`);
   const stale = state.pending.filter(d => Date.now() - ms(d.lastEventAt) > REPEAT_AFTER_MIN * 60000);
@@ -1052,6 +1064,7 @@ function renderChrome() {
     const oldest = Math.min(...state.signups.map(r => ms(r.createdAt) || Date.now())), late = Date.now() - oldest > 864e5;
     b.push(`<div class="banner ${late ? 'b-bad' : 'b-warn'}" role="alert">${I.people}<div class="grow"><b>직원 가입 신청 ${state.signups.length}건</b>이 승인을 기다립니다.${late ? ' 가장 오래된 신청이 하루를 넘었습니다.' : ''}</div><button data-act="tab" data-tab="acc">확인</button></div>`);
   }
+  b.push(...ygBanners());
   b.push(...cgBanners());
   b.push(...iqBanners());
   b.push(...hoSafe(h => h.banners(), []));
@@ -1064,7 +1077,7 @@ function renderChrome() {
   const admin = state.staff.role === 'admin';
   const hoN = hoMenuN(), woN = woOpenN(), txN = txSafe(t => t.badge(), 0);
   const tabs = [['rsv', '예약', I.list], ['inq', '문의', I.chat], ['guest', '체크인/체크아웃', I.out], ['key', '객실키발급현황', I.key], ['wo', '중요업무(인계포함)', I.task], ['tax', '계산서', I.doc], ['stat', '통계', I.chart], ['unp', '미파싱', I.mail], ...(admin ? [['acc', '계정', I.people]] : [])];
-  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length ? `<span class="badge" aria-label="PMS 미반영 예약 ${state.pending.length}건">${state.pending.length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'wo' && woN + hoN ? `<span class="badge" aria-label="진행 중 ${woN + hoN}건 (업무 ${woN}, 인계 ${hoN})">${woN + hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = tabs.map(([k, l, ic]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${state.tab === k}">${ic}${TAB_SHORT[k] ? `<span class="lb-f">${TAB_SHORT[k][0]}</span><span class="lb-s">${TAB_SHORT[k][1]}</span>` : `<span>${l}</span>`}${k === 'rsv' && state.pending.length + ygOpen().length ? `<span class="badge" title="PMS 미반영 ${state.pending.length} · 여기어때 입력 대기 ${ygOpen().length}" aria-label="PMS 미반영 예약 ${state.pending.length}건, 여기어때 호텔스토리 입력·취소 대기 ${ygOpen().length}건">${state.pending.length + ygOpen().length}</span>` : ''}${k === 'guest' && guestOpen().length ? `<span class="badge" aria-label="담당자 확인 전 체크인·체크아웃 접수 ${guestOpen().length}건">${guestOpen().length}</span>` : ''}${k === 'acc' && state.signups.length ? `<span class="badge" aria-label="승인 대기 ${state.signups.length}건">${state.signups.length}</span>` : ''}${k === 'unp' && state.unparsed.length ? `<span class="badge">${state.unparsed.length}</span>` : ''}${k === 'inq' && (iqOpen().length + opsOpen().length) ? `<span class="badge${iqOpen().some(d => d.urgent) || opsOpen().some(d => d.urgent) ? '' : ' soft'}" aria-label="미답변 문의 ${iqOpen().length}건, 처리할 OTA 알림 ${opsOpen().length}건">${iqOpen().length + opsOpen().length}</span>` : ''}${k === 'wo' && woN + hoN ? `<span class="badge" aria-label="진행 중 ${woN + hoN}건 (업무 ${woN}, 인계 ${hoN})">${woN + hoN}</span>` : ''}${k === 'tax' && txN ? `<span class="badge soft" aria-label="처리 전 계산서 ${txN}건">${txN}</span>` : ''}</button>`).join('');
 }
 
 function channels() { return [...new Set([...state.list, ...state.pending, ...(state.filter.scope === 'date' ? state.byDate.rows || [] : [])].map(r => r.channel).filter(Boolean))].sort(); }
@@ -1075,10 +1088,10 @@ function renderPane() {
   if (state.tab === 'rsv') {
     const f = state.filter;
     p.innerHTML = `${goLinksHtml()}<div class="tools">
-      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영</button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button><button data-act="scope" data-v="date" aria-pressed="${f.scope === 'date'}">날짜별</button></div>
-      <select class="field" id="fch" aria-label="채널">${channelOpts()}</select>
+      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="yg" aria-pressed="${f.scope === 'yg'}">여기어때 입력${ygOpen().length ? `<span class="yg-n" aria-label="${ygOpen().length}건">${ygOpen().length}</span>` : ''}</button><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영</button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button><button data-act="scope" data-v="date" aria-pressed="${f.scope === 'date'}">날짜별</button></div>
+      ${f.scope === 'yg' ? '' : `<select class="field" id="fch" aria-label="채널">${channelOpts()}</select>`}
       <div class="search grow"><span class="ico" aria-hidden="true">${I.search}</span><input class="field" id="fq" type="search" placeholder="접수번호 · 고객명 · 채널예약번호" value="${esc(f.q)}" aria-label="검색"></div></div>${f.scope === 'date' ? dateToolsHtml() : ''}<div class="list" id="listBox"></div>`;
-    $('#fch').onchange = e => { f.channel = e.target.value; renderList(); };
+    if ($('#fch')) $('#fch').onchange = e => { f.channel = e.target.value; renderList(); };   // 여기어때 입력 보기에는 채널 선택이 없다
     $('#fq').oninput = e => { f.q = e.target.value; renderList(); };
     if (f.scope === 'date') { bindDateTools(); ensureByDate(); }
     renderList();
@@ -1245,11 +1258,145 @@ function renderList() {
   const box = $('#listBox'); if (!box) return;
   const f = state.filter, q = f.q.trim().toLowerCase();
   if (f.scope === 'date') return renderByDate(box);
+  if (f.scope === 'yg') return renderYeogi(box);
   let rows = f.scope === 'pending' ? [...state.pending].sort(pendingNewestFirst) : state.list;   // 미반영도 '전체'와 같은 기준: 마지막 메일 도착(lastEventAt)이 최근인 건이 위
   if (f.channel) rows = rows.filter(r => r.channel === f.channel);
   if (q) rows = rows.filter(r => [r.id, r.guestName, r.channelResNo, r.resNo].some(v => String(v || '').toLowerCase().includes(q)));
   box.innerHTML = rows.length ? rows.map(rowHtml).join('') : `<div class="empty"><b>${f.scope === 'pending' && !q ? '지금 확인할 예약이 없습니다' : '조건에 맞는 예약이 없습니다'}</b>${f.scope === 'pending' && !q ? '새 예약이 들어오면 소리와 함께 바로 알려드립니다.' : '검색어나 채널을 바꿔 보세요.'}</div>`;
 }
+/* ───────── 여기어때 예약확인 메일 → 호텔스토리 수동 입력 대기 (2026-12-20 보스 요청, 위치는 보스 결정 A: 예약 탭 안 보기) ─────────
+   - 여기어때는 호텔스토리와 자동 연동이 안 돼 직원이 호텔스토리에 직접 입력한다. 지금까지는 카톡으로만 확인했다.
+   - 예약 수집기(GAS rsv-console-collector, Yeogi.gs)가 noreply@yeogi.com 의 '예약 확정/취소 안내' 메일을 yeogiMails/{여기어때 예약번호} 에 적는다.
+   - 호텔스토리 메일의 채널예약번호가 같은 번호로 들어오면 수집기가 hsList/hsNo/hsActive 를 채운다 → 화면에서 저절로 '입력됨'.
+     직원이 누르는 '완료' 버튼은 없다(누르기만 하고 입력을 안 하는 일을 막기 위해). 번호를 잘못 입력해 연결이 안 되는 경우만 점장이 '직접 확인'으로 닫는다.
+   - 할 일 판정(ygState)은 수집기 Yeogi.gs 의 ygTodo_ 와 같게 유지할 것.
+     entry=입력 대기, cancel=여기어때 취소됐는데 호텔스토리에 유효 예약 있음, dup=같은 번호로 2건 이상 입력, hsCancelled=호텔스토리에서만 취소됨.
+     체크아웃이 지난 건은 할 일에서 뺀다(지난 건 목록에는 남음). */
+const YG_LIMIT = 150;
+const ygAlert = { primed: false, seen: new Map() };
+const YG_LABEL = { entry: '호텔스토리 입력 대기', cancel: '호텔스토리 취소 필요', dup: '호텔스토리 중복 입력', hsCancelled: '호텔스토리에서만 취소됨' };
+function ygState(y) {
+  if (!y || !y.status || y.manualAt) return '';
+  if (y.checkOut && y.checkOut < todayStr()) return '';
+  const n = y.hsActive || 0;
+  if (y.status === 'CANCELLED') return n > 0 ? 'cancel' : '';
+  if (n > 1) return 'dup';
+  if (n === 1) return '';
+  return y.hsNo ? 'hsCancelled' : 'entry';
+}
+const ygOpen = () => state.yg.filter(y => ygState(y));
+function startYeogi() {
+  const fail = e => { if (e.code === 'permission-denied' && !state.staff) return; console.error('[yeogi]', e); state.ygErr = true; state.ygLoaded = true; renderChrome(); if (state.tab === 'rsv') renderList(); };   // 여기어때 구독이 실패해도 예약·문의 화면은 그대로 둔다
+  try {
+    unsubs.push(onSnapshot(query(collection(db, 'yeogiMails'), orderBy('lastMailAt', 'desc'), limit(YG_LIMIT)), s => {
+      state.yg = s.docs.map(d => ({ id: d.id, ...d.data() })); state.ygLoaded = true; state.ygErr = false;
+      const open = ygOpen(), key = y => `${ygState(y)}|${ms(y.lastMailAt)}|${y.hsActive || 0}`;
+      if (!ygAlert.primed) { open.forEach(y => ygAlert.seen.set(y.id, key(y))); ygAlert.primed = true; }
+      else {
+        const fresh = open.filter(y => ygAlert.seen.get(y.id) !== key(y) && !y.quiet);
+        open.forEach(y => ygAlert.seen.set(y.id, key(y)));
+        if (fresh.length) ygFire(fresh);
+      }
+      renderChrome(); if (state.tab === 'rsv') renderList();
+    }, fail));
+  } catch (e) { fail(e); }
+}
+function ygFire(fresh) {
+  chime('new'); sweep();
+  const c = fresh.filter(y => ygState(y) === 'cancel').length, n = fresh.length - c;
+  const parts = [n && `입력 ${n}`, c && `취소 ${c}`].filter(Boolean).join(' · ');
+  toast(`여기어때 예약 확인 필요 ${parts}`, 6000);
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('호텔어라운드 여기어때 예약', { body: `호텔스토리 ${parts}건 · ${fresh[0].id}`, tag: 'yg', renotify: true }); } catch { }   // 잠금화면 노출 대비: 고객 정보 제외
+  }
+}
+function ygBanners() {
+  if (!state.ygLoaded) return [];
+  if (state.ygErr) return [`<div class="banner b-warn" role="alert">${I.alert}<div class="grow">여기어때 예약확인 메일 목록을 불러오지 못했습니다. 새로고침해 주세요. 그동안은 여기어때 메일을 지메일에서 직접 확인해 주세요.</div></div>`];
+  const o = ygOpen(); if (!o.length) return [];
+  const n = k => o.filter(y => ygState(y) === k).length, c = n('cancel'), e = n('entry'), x = n('dup') + n('hsCancelled');
+  const go = `<button data-act="tab" data-tab="rsv" data-scope="yg">보기</button>`;
+  const b = [];
+  if (c) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow"><b>여기어때에서 취소된 예약 ${c}건</b>이 호텔스토리에 아직 살아 있습니다. 호텔스토리에서도 취소해 주세요.</div>${go}</div>`);
+  if (x) b.push(`<div class="banner b-bad" role="alert">${I.alert}<div class="grow"><b>여기어때 예약 ${x}건</b>이 호텔스토리와 맞지 않습니다(중복 입력 또는 호텔스토리에서만 취소). 확인해 주세요.</div>${go}</div>`);
+  if (e) b.push(`<div class="banner b-warn" role="alert">${I.alert}<div class="grow"><b>여기어때 예약 ${e}건</b>이 호텔스토리 입력을 기다립니다.</div>${go}</div>`);
+  return b;
+}
+function ygCardHtml(y) {
+  const st = ygState(y), need = !!st, cancel = y.status === 'CANCELLED', open = state.open === 'yg:' + y.id, admin = state.staff.role === 'admin';
+  const tag = cancel ? '<span class="tag t-cancel">취소</span>' : '<span class="tag t-new">확정</span>';
+  const td = todayStr(), flag = need && st !== 'cancel' && y.checkIn && y.checkIn <= td ? `<span class="tag ${y.checkIn < td ? 't-past' : 't-today'}">${y.checkIn < td ? '체크인 지남' : '오늘 체크인'}</span>` : '';
+  const hs = (y.hsList || []).filter(h => h && h.no);
+  const hsTxt = hs.length ? hs.map(h => `${h.no}${h.status === 'CANCELLED' ? '(취소)' : ''}`).join(', ') : '';
+  const sub = {
+    entry: '호텔스토리에 입력하면 저절로 사라집니다',
+    cancel: `${esc(hsTxt)} 를 호텔스토리에서 취소해 주세요`,
+    dup: `같은 번호로 ${y.hsActive}건 입력됨: ${esc(hsTxt)}`,
+    hsCancelled: `여기어때는 유효한데 ${esc(hsTxt)} 가 취소됨`
+  }[st];
+  const doneTxt = y.manualAt ? `${esc(y.manualByName || '')} 직접 확인 · ${fmtT(ms(y.manualAt))}` : cancel ? (hs.length ? `호텔스토리도 취소됨 · ${esc(hsTxt)}` : '입력 전 취소 · 할 일 없음') : hs.length ? `입력됨 · ${esc(hsTxt)}` : '체크아웃 지남 · 연결 안 됨';
+  const status = `<div class="yg-st" role="status">${need ? `<span><b>${YG_LABEL[st]}</b><small>${sub}</small></span>` : `<span><b>${y.manualAt ? '직접 확인' : '처리됨'}</b><small>${doneTxt}</small></span>`}</div>`;
+  const money = cancel ? `취소 정산 예정 <span class="yg-money">${won(y.cancelSettle)}</span>${y.cancelFeeRate ? ` · 수수료율 ${esc(y.cancelFeeRate)}` : ''}` : `정산 예정가 <span class="yg-money">${won(y.settlePrice)}</span> · 판매가 <span class="yg-money">${won(y.salePrice)}</span>`;
+  return `<article tabindex="0" class="row ${need ? 'need' : 'done'} ${cancel ? 'cancel' : ''}" data-act="ygopen" data-id="${esc(y.id)}" aria-expanded="${open}">
+    <div><div class="l1"><i class="sig" aria-hidden="true"></i>${tag}<span class="ch">여기어때</span>${flag}<span class="mono id">${esc(y.id)}</span><span class="age">${ago(ms(y.lastMailAt))}</span></div>
+      <div class="l2"><span>${esc(y.guestName || '(고객명 없음)')}</span><span class="stay"><span class="num">${fmtD(y.checkIn)}</span><span class="nt num">${y.nights || '?'}박</span><span class="num">${fmtD(y.checkOut)}</span></span></div>
+      <div class="l3">${esc(y.roomName || '(객실명 없음)')}${y.plan ? ` · ${esc(y.plan)}` : ''} · ${money}</div></div>
+    ${status}${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
+}
+function ygDetailHtml(y, st, admin) {
+  const kv = (k, v, w) => `<div class="${w ? 'wide' : ''}"><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
+  const cancel = y.status === 'CANCELLED', url = cancel ? (y.cancelUrl || y.confirmUrl) : (y.confirmUrl || y.cancelUrl);
+  const warn = (y.warnings || []).length ? `<div class="note">자동 점검 알림: ${esc(y.warnings.join(' / '))}</div>` : '';
+  const auth = y.authOk === false ? `<div class="note">발신 검증 결과가 확인되지 않았습니다. 원문 메일을 열어 확인하세요.</div>` : '';
+  const busy = state.ygBusy.has(y.id);
+  const manual = admin && (st === 'entry' || st === 'hsCancelled') ? `<button class="mini-btn" data-act="ygdone" data-id="${esc(y.id)}" ${busy ? 'disabled' : ''}>번호가 달라 연결이 안 됨 · 직접 확인 완료</button>` : admin && y.manualAt ? `<button class="mini-btn" data-act="ygundo" data-id="${esc(y.id)}" ${busy ? 'disabled' : ''}>직접 확인 되돌리기</button>` : '';
+  return `<div class="detail" data-stop="1"><dl class="dgrid">
+    ${kv('채널명', '여기어때')}${kv('채널예약번호', y.id)}${kv('요금제', y.plan)}${kv('투숙기간', y.nights ? `${y.nights}박 ${y.nights + 1}일` : '')}
+    ${kv('고객명', y.guestName)}${kv('연락처(안심번호)', y.phone)}${kv('체크인', `${y.checkIn || ''} ${y.inTime || ''}`)}${kv('체크아웃', `${y.checkOut || ''} ${y.outTime || ''}`)}
+    ${kv('객실종류(여기어때 객실명)', y.roomName, 1)}
+    ${cancel ? kv('취소일', y.cancelledAt) + kv('취소 수단', y.cancelMethod) + kv('취소 정산 예정', won(y.cancelSettle)) + kv('취소 수수료율', y.cancelFeeRate) : ''}
+    ${kv('정산 예정가(입금가)', y.settlePrice ? won(y.settlePrice) : '')}${kv('최종 판매가', y.salePrice ? won(y.salePrice) : '')}${kv('할인', y.discount ? won(y.discount) : '')}${kv('예상 매출가', y.revenue ? won(y.revenue) : '')}
+    ${kv('결제일', y.paidAt)}${kv('호텔스토리 접수번호', (y.hsList || []).map(h => `${h.no}${h.status === 'CANCELLED' ? '(취소)' : ''}`).join(', '))}</dl>
+    ${y.manualAt ? `<div class="note">${esc(y.manualByName || '')}님이 ${fmtT(ms(y.manualAt))}에 직접 확인으로 닫았습니다.</div>` : ''}${warn}${auth}
+    <div class="yg-act"><button type="button" class="gcopy" data-act="ygcopy" data-v="${esc(y.id)}" aria-label="여기어때 예약번호 ${esc(y.id)} 복사">${I.copy}<span>예약번호 복사</span></button>
+    ${url ? `<a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원문 메일 열기</a>` : ''}${manual}</div></div>`;
+}
+function renderYeogi(box) {
+  if (!state.ygLoaded) { box.innerHTML = '<div class="empty"><b>여기어때 예약을 불러오는 중입니다</b></div>'; return; }
+  if (state.ygErr) { box.innerHTML = '<div class="empty"><b>여기어때 예약을 불러오지 못했습니다</b>새로고침해 주세요. 그동안은 지메일에서 여기어때 메일을 직접 확인해 주세요.</div>'; return; }
+  const q = state.filter.q.trim().toLowerCase(), hit = y => !q || [y.id, y.guestName, y.phone, ...(y.hsList || []).map(h => h.no)].some(v => String(v || '').toLowerCase().includes(q));
+  const open = ygOpen().filter(hit).sort((a, b) => ms(b.lastMailAt) - ms(a.lastMailAt) || String(b.id).localeCompare(String(a.id)));   // 2026-12-20 보스: 최근 메일이 위(종류 구분 없이). 취소 필요는 빨간 카드·상단 경고로 구별
+  const done = state.yg.filter(y => !ygState(y) && hit(y));
+  const shown = state.ygShowDone ? done : done.slice(0, 10);
+  box.innerHTML = (open.length ? open.map(ygCardHtml).join('') : `<div class="empty"><b>${q ? '조건에 맞는 여기어때 예약이 없습니다' : '호텔스토리에 입력할 여기어때 예약이 없습니다'}</b>${q ? '검색어를 바꿔 보세요.' : '여기어때 예약확인 메일이 오면 소리와 함께 바로 알려드립니다.'}</div>`)
+    + (done.length ? `<p class="yg-sec">처리된 여기어때 예약 · 최근 메일순</p>${shown.map(ygCardHtml).join('')}${done.length > shown.length ? `<button class="mini-btn" data-act="ygshow" style="margin:8px 4px">처리된 건 ${done.length - shown.length}건 더 보기</button>` : ''}` : '');
+}
+function ygManualDialog(id) {
+  const y = state.yg.find(x => x.id === id); if (!y) return;
+  const dlg = $('#dlg');
+  dlg.innerHTML = `<form method="dialog" id="ygf"><h2 style="margin:0 0 10px;font-size:19px">직접 확인으로 닫을까요?</h2>
+    <p style="margin:0 0 10px;color:var(--ink2);font-size:14px">여기어때 <b class="mono">${esc(id)}</b> 를 호텔스토리에서 직접 찾아 확인했을 때만 닫아 주세요. 채널예약번호를 다르게 입력해 자동 연결이 안 된 경우입니다.</p>
+    <label for="ygn" style="font-size:13px;font-weight:600">확인한 호텔스토리 접수번호나 메모 (필수)</label>
+    <input class="field" style="width:100%;margin:6px 0 4px" id="ygn" maxlength="80" placeholder="예: H2612201185 (번호 끝자리 오타)" required>
+    <div class="err" id="yge" role="alert"></div><button class="btn" type="submit">직접 확인 완료</button><button class="btn ghost" type="button" id="ygx">취소</button></form>`;
+  dlg.showModal();
+  $('#ygx').onclick = () => dlg.close();
+  $('#ygf').onsubmit = async e => {
+    e.preventDefault();
+    const note = $('#ygn').value.trim(); if (note.length < 2) { $('#yge').textContent = '두 글자 이상 적어 주세요.'; return; }
+    dlg.close(); await ygSetManual(id, note);
+  };
+}
+async function ygSetManual(id, note) {
+  state.ygBusy.add(id); renderList();
+  try {
+    await updateDoc(doc(db, 'yeogiMails', id), note == null ? { manualAt: deleteField(), manualBy: deleteField(), manualByName: deleteField(), manualNote: deleteField() } : { manualAt: serverTimestamp(), manualBy: state.staff.uid, manualByName: state.staff.name || '', manualNote: note });
+    toast(note == null ? '되돌렸습니다. 다시 입력 대기로 보입니다.' : '직접 확인으로 닫았습니다.');
+  } catch (e) { console.error('[yeogi] manual', e); toast(e.code === 'permission-denied' ? '점장만 할 수 있습니다.' : '저장하지 못했습니다. 다시 시도해 주세요.'); }
+  finally { state.ygBusy.delete(id); renderList(); }
+}
+
 async function loadHistory(no) {
   try {
     const [e, c] = await Promise.all([
@@ -2501,11 +2648,16 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act, d = el.dataset;
   if (a === 'check') { e.stopPropagation(); return toggleCheck(d.no); }
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
+  if (a === 'ygopen') { if (e.target.closest('a,button,.detail')) return; const k = 'yg:' + d.id; state.open = state.open === k ? null : k; renderList(); return; }
+  if (a === 'ygcopy') { e.stopPropagation(); const v = d.v || ''; if (await copyText(v)) toast(`예약번호 ${v} 복사했어요. 호텔스토리 채널예약번호 칸에 붙여 넣으세요.`, 3000); else toast(`복사하지 못했어요. ${v} 를 직접 입력해 주세요.`, 5000); return; }
+  if (a === 'ygdone') { e.stopPropagation(); return ygManualDialog(d.id); }
+  if (a === 'ygundo') { e.stopPropagation(); return ygSetManual(d.id, null); }
+  if (a === 'ygshow') { state.ygShowDone = true; renderList(); return; }
   if (a === 'whkind') { state.woKind = d.v === 'ho' ? 'ho' : 'wo'; return renderWoHub(); }
   if (a === 'wonew') return whubAsk(true);
   if (a === 'whclose') return whubAsk(false, true);
   if (a === 'whpick') return whubPick(d.v);
-  if (a === 'tab') { const tb = d.tab === 'ho' ? 'wo' : d.tab; if (d.tab === 'ho') state.woKind = 'ho'; if (d.kind === 'wo') state.woKind = 'wo'; state.tab = tb; if (tb === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (tb === 'guest') { guestShowToday(); markGuestSeen(); } if (tb === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
+  if (a === 'tab') { const tb = d.tab === 'ho' ? 'wo' : d.tab; if (d.tab === 'ho') state.woKind = 'ho'; if (d.kind === 'wo') state.woKind = 'wo'; state.tab = tb; if (tb === 'rsv' && state.filter.scope === 'date') state.filter.scope = 'pending'; if (tb === 'rsv' && d.scope === 'yg') state.filter.scope = 'yg'; if (tb === 'guest') { guestShowToday(); markGuestSeen(); } if (tb === 'key') keyEnter(); renderChrome(); renderPane(); }   // 체크인 탭은 열 때마다 오늘로
   else if (a === 'scope') { state.filter.scope = d.v; if (d.v === 'date') state.byDate.key = ''; renderPane(); }
   else if (a === 'sound') { state.soundOn = !state.soundOn; if (state.soundOn) { ensureAudio(); chime('new'); } renderChrome(); }
   else if (a === 'menu') { state.menu = !state.menu; renderChrome(); }
