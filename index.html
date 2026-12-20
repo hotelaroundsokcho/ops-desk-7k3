@@ -1426,7 +1426,7 @@ function ygCardHtml(y) {
   const status = `<div class="yg-st" role="status">${closed ? `<span><b>취소 종결</b><small>${esc(y.staffCheckedByName || '')} ${fmtT(ms(y.staffCheckedAt))} · 호텔스토리 취소 처리를 마쳤습니다</small></span>` : need ? `<span><b>${YG_LABEL[st]}</b><small>${ygExpNote(y)}${sub}</small></span>` : park ? `<span><b>입력 완료 · 호텔스토리 메일 대기</b><small>${esc(y.staffCheckedByName || '')} ${fmtT(ms(y.staffCheckedAt))} · ${fmtT(ygParkUntil(ms(y.staffCheckedAt) || Date.now()))}까지 메일이 안 오면 다시 알려 드립니다</small></span>` : pms ? `<span><b>호텔스토리 예약 도착</b><small>${PMS_LAB[pms.actionNeeded] || 'PMS 반영'}을 확인해 주세요 · ${esc(pms.id)}</small></span>` : `<span><b>${y.manualAt ? '직접 확인' : '처리됨'}</b><small>${doneTxt}</small></span>`}</div>`;
   const money = cancel ? `취소 정산 예정 <span class="yg-money">${won(y.cancelSettle)}</span>${y.cancelFeeRate ? ` · 수수료율 ${esc(y.cancelFeeRate)}` : ''}` : `정산 예정가 <span class="yg-money">${won(y.settlePrice)}</span> · 판매가 <span class="yg-money">${won(y.salePrice)}</span>`;
   return `<article tabindex="0" class="row ${need || pms ? 'need' : 'done'} ${cancel && !closed && (need || (!pms && !park)) ? 'cancel' : ''}" data-act="ygopen" data-id="${esc(y.id)}" aria-expanded="${open}">
-    <div><div class="l1"><i class="sig" aria-hidden="true"></i>${tag}<span class="ch">여기어때</span>${flag}<span class="mono id">${esc(y.id)}</span><span class="age">${ago(ms(y.lastMailAt))}</span></div>
+    <div><div class="l1"><i class="sig" aria-hidden="true"></i>${tag}<span class="ch">여기어때</span>${ygIsReg(y) ? '<span class="tag t-past" title="여기어때 메일 없이 직접 올린 예약">직접 등록</span>' : ''}${flag}<span class="mono id">${esc(y.id)}</span><span class="age">${ago(ms(y.lastMailAt))}</span></div>
       <div class="l2"><span>${esc(y.guestName || '(고객명 없음)')}</span><span class="stay"><span class="num">${fmtD(y.checkIn)}</span><span class="nt num">${y.nights || '?'}박</span><span class="num">${fmtD(y.checkOut)}</span></span></div>
       <div class="l3">${esc(y.roomName || '(객실명 없음)')}${y.plan ? ` · ${esc(y.plan)}` : ''} · ${money}</div></div>
     <div class="yg-side">${status}${need || park || closed || pms || ygChecked(y) ? ygChkHtml(y) : ''}${st ? '' : ygPmsChkHtml(y, pms)}</div>${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
@@ -1445,9 +1445,9 @@ function ygDetailHtml(y, st, admin) {
     ${cancel ? kv('취소일', y.cancelledAt) + kv('취소 수단', y.cancelMethod) + kv('취소 정산 예정', won(y.cancelSettle)) + kv('취소 수수료율', y.cancelFeeRate) : ''}
     ${kv('정산 예정가(입금가)', y.settlePrice ? won(y.settlePrice) : '')}${kv('최종 판매가', y.salePrice ? won(y.salePrice) : '')}${kv('할인', y.discount ? won(y.discount) : '')}${kv('예상 매출가', y.revenue ? won(y.revenue) : '')}
     ${kv('결제일', y.paidAt)}${kv('호텔스토리 접수번호', (y.hsList || []).map(h => `${h.no}${h.status === 'CANCELLED' ? '(취소)' : ''}`).join(', '))}</dl>
-    ${y.manualAt ? `<div class="note">${esc(y.manualByName || '')}님이 ${fmtT(ms(y.manualAt))}에 직접 확인으로 닫았습니다.</div>` : ''}${warn}${auth}
+    ${ygIsReg(y) ? `<div class="note">${esc(y.regByName || '')}님이 ${fmtT(ms(y.regAt))}에 메일 없이 직접 올렸습니다.${y.confirmMsgId || y.cancelMsgId ? ' 이후 여기어때 메일이 와서 메일 내용으로 합쳐졌습니다.' : ' 여기어때 메일은 아직 오지 않았습니다.'}</div>` : ''}${y.manualAt ? `<div class="note">${esc(y.manualByName || '')}님이 ${fmtT(ms(y.manualAt))}에 직접 확인으로 닫았습니다.</div>` : ''}${warn}${auth}
     <div class="yg-act"><button type="button" class="gcopy" data-act="ygcopy" data-v="${esc(y.id)}" aria-label="여기어때 예약번호 ${esc(y.id)} 복사">${I.copy}<span>예약번호 복사</span></button>
-    ${url ? `<a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원문 메일 열기</a>` : ''}${manual}</div></div>`;
+    ${url ? `<a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원문 메일 열기</a>` : ''}${manual}${ygRegDeletable(y) ? `<button class="mini-btn" data-act="ygdel" data-id="${esc(y.id)}" ${busy ? 'disabled' : ''}>잘못 올림 · 지우기</button>` : ''}</div></div>`;
 }
 function renderYeogi(box) {
   if (!state.ygLoaded) { box.innerHTML = '<div class="empty"><b>여기어때 예약을 불러오는 중입니다</b></div>'; return; }
@@ -1457,9 +1457,75 @@ function renderYeogi(box) {
   const parked = ygParked().filter(hit).sort((a, b) => ms(b.staffCheckedAt) - ms(a.staffCheckedAt));
   const done = state.yg.filter(y => (!ygState(y) || ygClosed(y)) && !ygPmsRes(y) && hit(y));
   const shown = state.ygShowDone ? done : done.slice(0, 10);
-  box.innerHTML = (open.length ? open.map(ygCardHtml).join('') : `<div class="empty"><b>${q ? '조건에 맞는 여기어때 예약이 없습니다' : '호텔스토리에 입력할 여기어때 예약이 없습니다'}</b>${q ? '검색어를 바꿔 보세요.' : '여기어때 예약확인 메일이 오면 소리와 함께 바로 알려드립니다.'}</div>`)
+  box.innerHTML = `<div style="margin:0 4px 10px"><button type="button" class="mini-btn" data-act="ygreg">+ 메일 없이 받은 예약 올리기</button></div>` + (open.length ? open.map(ygCardHtml).join('') : `<div class="empty"><b>${q ? '조건에 맞는 여기어때 예약이 없습니다' : '호텔스토리에 입력할 여기어때 예약이 없습니다'}</b>${q ? '검색어를 바꿔 보세요.' : '여기어때 예약확인 메일이 오면 소리와 함께 바로 알려드립니다.'}</div>`)
     + (parked.length ? `<p class="yg-sec">호텔스토리 메일 대기 · 체크한 건</p>${parked.map(ygCardHtml).join('')}` : '')
     + (done.length ? `<p class="yg-sec">처리된 여기어때 예약 · 최근 메일순</p>${shown.map(ygCardHtml).join('')}${done.length > shown.length ? `<button class="mini-btn" data-act="ygshow" style="margin:8px 4px">처리된 건 ${done.length - shown.length}건 더 보기</button>` : ''}` : '');
+}
+/* 메일 없이 받은 여기어때 예약 직접 등록 (2026-12-20 보스: 카톡 알림톡만 오고 지메일 메일이 안 온 예약을 시스템에 올린다)
+   - yeogiMails/{예약번호} 에 regSource:'kakao' 문서를 만든다. 이후는 메일이 온 것과 똑같이 '호텔스토리 입력 대기' → 호텔스토리 메일로 정리.
+   - 나중에 같은 번호의 여기어때 메일이 오면 수집기가 같은 문서를 메일 값으로 갱신한다(카드가 둘이 되지 않는다).
+   - 호텔스토리에 이미 입력돼 있으면(채널예약번호 일치) 만들 때 바로 연결해 입력 대기로 뜨지 않게 한다(수집기는 호텔스토리 메일 도착 때만 연결하므로).
+   - 잘못 올린 건은 등록한 사람 또는 점장이 지울 수 있다(메일이 합쳐지기 전까지). */
+const YG_NO_RE = /^[0-9]{10}[0-9A-Z]{4}YE[0-9]$/;
+function ygLinkRows(rows) {
+  const list = rows.map(r => ({ no: String(r.id || ''), status: String(r.status || '') })).filter(x => /^H\d{10}$/.test(x.no)).sort((a, b) => a.no < b.no ? -1 : a.no > b.no ? 1 : 0);
+  const active = list.filter(x => x.status !== 'CANCELLED'), main = active[0] || list[0] || null;
+  return { hsList: list, hsNo: main ? main.no : '', hsStatus: main ? main.status : '', hsActive: active.length };
+}
+const ygIsReg = y => y && y.regSource === 'kakao';
+const ygRegDeletable = y => ygIsReg(y) && !y.confirmMsgId && !y.cancelMsgId && !!state.staff && (state.staff.role === 'admin' || y.regBy === state.staff.uid);
+function ygRegDialog() {
+  const dlg = $('#dlg'), td = todayStr();
+  dlg.innerHTML = `<form method="dialog" id="ygrf"><h2 style="margin:0 0 10px;font-size:19px">메일 없이 받은 여기어때 예약 올리기</h2>
+    <p style="margin:0 0 12px;color:var(--ink2);font-size:14px">여기어때 알림톡·전화로만 받고 지메일에 확인 메일이 없는 예약입니다. 올리면 '호텔스토리 입력 대기'에 뜨고, 호텔스토리에 입력하면 저절로 정리됩니다. 나중에 같은 번호의 메일이 오면 한 건으로 합쳐집니다.</p>
+    <label for="ygrn" style="font-size:13px;font-weight:600">여기어때 예약번호 (필수)</label>
+    <input class="field" style="width:100%;margin:6px 0 10px;text-transform:uppercase" id="ygrn" maxlength="24" placeholder="예: 26122018005EDCYE1" autocomplete="off" required>
+    <label for="ygrg" style="font-size:13px;font-weight:600">예약자명 (필수)</label>
+    <input class="field" style="width:100%;margin:6px 0 10px" id="ygrg" maxlength="30" autocomplete="off" required>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label for="ygri" style="font-size:13px;font-weight:600">입실일 (필수)</label><input class="field" style="width:100%;margin-top:6px" type="date" id="ygri" min="${td}" required></div>
+    <div><label for="ygro" style="font-size:13px;font-weight:600">퇴실일 (필수)</label><input class="field" style="width:100%;margin-top:6px" type="date" id="ygro" min="${td}" required></div></div>
+    <label for="ygrr" style="font-size:13px;font-weight:600;display:block;margin-top:10px">객실명 (필수)</label>
+    <input class="field" style="width:100%;margin:6px 0 10px" id="ygrr" maxlength="60" placeholder="예: 그랜드 모던 트윈 (오션뷰) [룸온리]" autocomplete="off" required>
+    <label for="ygrp" style="font-size:13px;font-weight:600">판매금액 (원, 선택)</label>
+    <input class="field" style="width:100%;margin:6px 0 4px" id="ygrp" inputmode="numeric" maxlength="9" placeholder="예: 188100" autocomplete="off">
+    <div class="err" id="ygre" role="alert"></div><button class="btn" type="submit">올리기</button><button class="btn ghost" type="button" id="ygrx">취소</button></form>`;
+  dlg.showModal();
+  $('#ygrx').onclick = () => dlg.close();
+  $('#ygrf').onsubmit = async e => {
+    e.preventDefault();
+    const err = m => { $('#ygre').textContent = m; return null; };
+    const no = $('#ygrn').value.replace(/\s+/g, '').toUpperCase(), name = $('#ygrg').value.trim(), ci = $('#ygri').value, co = $('#ygro').value, room = $('#ygrr').value.trim(), pr = $('#ygrp').value.replace(/[,\s]/g, '');
+    if (!YG_NO_RE.test(no)) return err('예약번호 형식이 달라 보입니다. 알림톡의 번호를 그대로 붙여 넣어 주세요. (영문 대문자·숫자 17자, YE1 로 끝남)');
+    if (state.yg.some(x => x.id === no)) return err('이미 콘솔에 있는 예약번호입니다. 목록에서 검색해 보세요.');
+    if (!name) return err('예약자명을 적어 주세요.');
+    if (!ci || !co || co <= ci) return err('입실일과 퇴실일을 확인해 주세요. 퇴실일은 입실일 다음 날 이후여야 합니다.');
+    if (!room) return err('객실명을 적어 주세요.');
+    if (pr && !/^\d{1,9}$/.test(pr)) return err('판매금액은 숫자만 적어 주세요.');
+    const btn = e.submitter || $('#ygrf button[type=submit]'); btn.disabled = true; $('#ygre').textContent = '';
+    try { await ygRegSave({ no, name, ci, co, room, price: pr ? Number(pr) : 0 }); dlg.close(); }
+    catch (x) { console.error('[yeogi] reg', x); btn.disabled = false; $('#ygre').textContent = x.code === 'permission-denied' ? '올리지 못했습니다. 같은 번호가 이미 있거나 입력값이 규칙에 맞지 않습니다. 목록을 새로 확인해 주세요.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.'; }
+  };
+}
+async function ygRegSave(v) {
+  const u = state.staff; if (!u) throw new Error('no staff');
+  let link = { hsList: [], hsNo: '', hsStatus: '', hsActive: 0 };
+  try { link = ygLinkRows((await getDocs(query(collection(db, 'reservations'), where('channelResNo', '==', v.no), limit(20)))).docs.map(d => ({ id: d.id, ...d.data() }))); }
+  catch (e) { console.warn('[yeogi] reg link lookup', e); }   // 조회가 실패해도 등록은 한다. 호텔스토리 입력이 이미 있었다면 점장이 '직접 확인'으로 닫을 수 있다.
+  const nights = Math.round((Date.parse(v.co + 'T00:00:00Z') - Date.parse(v.ci + 'T00:00:00Z')) / 86400000);
+  await setDoc(doc(db, 'yeogiMails', v.no), {
+    rsvNo: v.no, status: 'CONFIRMED', guestName: v.name, checkIn: v.ci, checkOut: v.co, nights, roomName: v.room, salePrice: v.price,
+    ...link, hsCheckedAt: serverTimestamp(), lastMailAt: serverTimestamp(), lastType: 'MANUAL',
+    regSource: 'kakao', regBy: u.uid, regByName: u.name || '', regAt: serverTimestamp()
+  });
+  toast(link.hsActive ? '올렸습니다. 호텔스토리에 이미 입력돼 있어 바로 연결했습니다.' : '올렸습니다. 호텔스토리에 입력해 주세요.');
+}
+async function ygRegDelete(id) {
+  const y = state.yg.find(x => x.id === id); if (!ygRegDeletable(y) || state.ygBusy.has(id)) return;
+  if (!confirm(`직접 올린 예약 ${id} 를 지울까요? 잘못 올린 경우에만 지워 주세요.`)) return;
+  state.ygBusy.add(id); renderList();
+  try { await deleteDoc(doc(db, 'yeogiMails', id)); toast('지웠습니다.'); }
+  catch (e) { console.error('[yeogi] reg delete', e); toast(e.code === 'permission-denied' ? '이미 메일이 합쳐졌거나 지울 권한이 없습니다.' : '지우지 못했습니다. 다시 시도해 주세요.'); }
+  finally { state.ygBusy.delete(id); renderList(); }
 }
 function ygManualDialog(id) {
   const y = state.yg.find(x => x.id === id); if (!y) return;
@@ -2740,6 +2806,8 @@ document.addEventListener('click', async e => {
   if (a === 'ygopen') { if (e.target.closest('a,button,.detail')) return; const k = 'yg:' + d.id; state.open = state.open === k ? null : k; renderList(); return; }
   if (a === 'ygcopy') { e.stopPropagation(); const v = d.v || ''; if (await copyText(v)) toast(`예약번호 ${v} 복사했어요. 호텔스토리 채널예약번호 칸에 붙여 넣으세요.`, 3000); else toast(`복사하지 못했어요. ${v} 를 직접 입력해 주세요.`, 5000); return; }
   if (a === 'ygchk') { e.stopPropagation(); return ygToggleCheck(d.id); }
+  if (a === 'ygreg') { e.stopPropagation(); return ygRegDialog(); }
+  if (a === 'ygdel') { e.stopPropagation(); return ygRegDelete(d.id); }
   if (a === 'ygdone') { e.stopPropagation(); return ygManualDialog(d.id); }
   if (a === 'ygundo') { e.stopPropagation(); return ygSetManual(d.id, null); }
   if (a === 'ygshow') { state.ygShowDone = true; renderList(); return; }
