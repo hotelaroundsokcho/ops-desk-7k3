@@ -1,0 +1,32 @@
+// ── reservations: 수동 일정변경(2026-12-20) ─────────────────────────────────────────
+// 기존 `match /reservations/{no}` 블록 안, 기존 `allow update` (pmsChecked 전용) 바로 아래에 아래 allow update 하나를 추가한다.
+// 같은 동작에 allow 가 둘이면 하나만 맞아도 허용이라 기존 PMS 반영 체크 규칙은 그대로다. 위 isYmd() 는 이미 운영 규칙(104행 근처)에 있다.
+//
+// 호텔스토리에서 담당자가 일정을 직접 바꾸면 변경 메일이 오지 않아 콘솔 예약이 옛 날짜로 남는다. 그때 콘솔에서 새 날짜를 별도 필드로 기록한다.
+// (옛 checkIn/checkOut 은 건드리지 않는다. 이후 호텔스토리 메일이 날짜를 바꾸면 화면이 수동 값을 자동으로 무시한다.)
+//   manualCheckIn / manualCheckOut : 새 날짜    manualFrom : 입력 당시의 원래 체크인(checkIn)
+//   manualReason : 사유 2~200자    manualBy / manualByName / manualAt : 입력자·시각
+allow update: if isStaff()
+  && request.resource.data.diff(resource.data).affectedKeys()
+       .hasOnly(['manualCheckIn', 'manualCheckOut', 'manualFrom', 'manualReason', 'manualBy', 'manualByName', 'manualAt'])
+  && (
+    // 입력: 아직 수동 일정이 없는 취소 아닌 건에만 직원 누구나. 다시 고치는 것은 점장만.
+    ( resource.data.status != 'CANCELLED'
+      && (isAdmin() || !('manualAt' in resource.data) || resource.data.manualAt == null)
+      && isYmd(request.resource.data.manualCheckIn)
+      && isYmd(request.resource.data.manualCheckOut)
+      && request.resource.data.manualCheckOut > request.resource.data.manualCheckIn
+      && request.resource.data.manualFrom == resource.data.checkIn
+      && request.resource.data.manualReason is string
+      && request.resource.data.manualReason.size() >= 2 && request.resource.data.manualReason.size() <= 200
+      && request.resource.data.manualBy == request.auth.uid
+      && request.resource.data.manualByName == myName()
+      && request.resource.data.manualAt == request.time )
+    ||
+    // 되돌리기: 점장만, 일곱 필드를 모두 지울 때만
+    ( isAdmin()
+      && !('manualCheckIn' in request.resource.data) && !('manualCheckOut' in request.resource.data)
+      && !('manualFrom' in request.resource.data) && !('manualReason' in request.resource.data)
+      && !('manualBy' in request.resource.data) && !('manualByName' in request.resource.data)
+      && !('manualAt' in request.resource.data) )
+  );
