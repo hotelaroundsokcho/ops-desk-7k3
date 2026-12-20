@@ -315,6 +315,10 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .yg-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .yg-act .mini-btn,.yg-act .linkbtn{margin:0;min-height:38px;font-size:13.5px}
 .yg-act .gcopy{width:auto;margin:0;padding:0 14px;min-height:38px;gap:6px;font-weight:600;font-size:13.5px;color:var(--ink);background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);border-radius:999px;display:inline-flex}
+.yg-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.row.need .yg-side .chk[aria-checked=false]{background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line)}
+.row.need .yg-side .chk[aria-checked=false] .box{border-color:var(--ink3)}
+.row.need .yg-side .chk[aria-checked=false] b{color:var(--ink)} .row.need .yg-side .chk[aria-checked=false] small{color:var(--ink2);opacity:1}
 .yg-st{display:flex;align-items:center;gap:10px;min-height:54px;padding:6px 18px;border-radius:18px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line)}
 .yg-st b{display:block;font-size:14.5px} .yg-st small{display:block;color:var(--ink2);font-size:12px;line-height:1.35}
 .row.need .yg-st{background:var(--amber-t);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--amber) 70%,transparent)} .row.need .yg-st b,.row.need .yg-st small{color:var(--amber-ink)}
@@ -1323,6 +1327,34 @@ function ygBanners() {
   if (e) b.push(`<div class="banner b-warn" role="alert">${I.alert}<div class="grow"><b>여기어때 예약 ${e}건</b>이 호텔스토리 입력을 기다립니다.</div>${go}</div>`);
   return b;
 }
+/* 담당자 체크 (2026-12-20 보스 요청): 체크인·체크아웃 접수의 '담당자 확인'과 같은 방식 — 직원 누구나 본인 이름으로 체크, 누가·언제 기록, 해제는 점장만.
+   - 표시·기록 전용이다. 숫자 배지·알림·'입력 대기' 판정은 호텔스토리 입력 대조(ygState)만 따른다(보스 결정).
+   - 체크한 시점의 status(staffCheckedFor)를 같이 저장한다. 확정 체크 뒤 취소 메일이 오면 status가 달라져 체크가 풀린 것으로 보인다(취소를 놓치지 않게). */
+const ygChecked = y => y.staffChecked === true && y.staffCheckedFor === y.status;
+function ygChkHtml(y) {
+  const done = ygChecked(y), busy = state.ygBusy.has(y.id), cancel = y.status === 'CANCELLED';
+  const hint = cancel ? '취소 내용을 봤으면 눌러 주세요' : '확인했으면 눌러 주세요';
+  return `<button type="button" class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${done && state.staff.role !== 'admin' ? 'aria-disabled="true"' : ''} data-act="ygchk" data-id="${esc(y.id)}">
+    <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(y.staffCheckedByName || '')}</b><small>${fmtT(ms(y.staffCheckedAt))} 확인 완료</small>` : `<b>담당자 확인</b><small>${hint}</small>`}</span></button>`;
+}
+async function ygToggleCheck(id) {
+  const y = state.yg.find(x => x.id === id), u = state.staff; if (!y || !u || state.ygBusy.has(id)) return;
+  const want = !ygChecked(y);
+  if (!want) {
+    if (u.role !== 'admin') return toast('확인 해제는 점장만 할 수 있습니다.');
+    if (!confirm('담당자 확인을 해제할까요?')) return;
+  }
+  state.ygBusy.add(id); renderList();
+  try {
+    await updateDoc(doc(db, 'yeogiMails', id), want
+      ? { staffChecked: true, staffCheckedBy: u.uid, staffCheckedByName: u.name || '', staffCheckedAt: serverTimestamp(), staffCheckedFor: y.status }
+      : { staffChecked: false, staffCheckedBy: null, staffCheckedByName: null, staffCheckedAt: null, staffCheckedFor: null });
+    toast(want ? '담당자 확인을 기록했습니다.' : '확인을 해제했습니다.');
+  } catch (e) {
+    console.error('[yeogi] check', e);
+    toast(e.code === 'permission-denied' ? '이미 다른 담당자가 확인했거나 예약 상태가 바뀌었습니다. 목록을 새로 확인하세요.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
+  } finally { state.ygBusy.delete(id); renderList(); }
+}
 function ygCardHtml(y) {
   const st = ygState(y), need = !!st, cancel = y.status === 'CANCELLED', open = state.open === 'yg:' + y.id, admin = state.staff.role === 'admin';
   const tag = cancel ? '<span class="tag t-cancel">취소</span>' : '<span class="tag t-new">확정</span>';
@@ -1342,7 +1374,7 @@ function ygCardHtml(y) {
     <div><div class="l1"><i class="sig" aria-hidden="true"></i>${tag}<span class="ch">여기어때</span>${flag}<span class="mono id">${esc(y.id)}</span><span class="age">${ago(ms(y.lastMailAt))}</span></div>
       <div class="l2"><span>${esc(y.guestName || '(고객명 없음)')}</span><span class="stay"><span class="num">${fmtD(y.checkIn)}</span><span class="nt num">${y.nights || '?'}박</span><span class="num">${fmtD(y.checkOut)}</span></span></div>
       <div class="l3">${esc(y.roomName || '(객실명 없음)')}${y.plan ? ` · ${esc(y.plan)}` : ''} · ${money}</div></div>
-    ${status}${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
+    <div class="yg-side">${status}${ygChkHtml(y)}</div>${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
 }
 function ygDetailHtml(y, st, admin) {
   const kv = (k, v, w) => `<div class="${w ? 'wide' : ''}"><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
@@ -2650,6 +2682,7 @@ document.addEventListener('click', async e => {
   if (a === 'open') { if (e.target.closest('a,button.chk,.detail')) return; state.open = state.open === d.no ? null : d.no; renderList(); if (state.open) loadHistory(state.open); return; }
   if (a === 'ygopen') { if (e.target.closest('a,button,.detail')) return; const k = 'yg:' + d.id; state.open = state.open === k ? null : k; renderList(); return; }
   if (a === 'ygcopy') { e.stopPropagation(); const v = d.v || ''; if (await copyText(v)) toast(`예약번호 ${v} 복사했어요. 호텔스토리 채널예약번호 칸에 붙여 넣으세요.`, 3000); else toast(`복사하지 못했어요. ${v} 를 직접 입력해 주세요.`, 5000); return; }
+  if (a === 'ygchk') { e.stopPropagation(); return ygToggleCheck(d.id); }
   if (a === 'ygdone') { e.stopPropagation(); return ygManualDialog(d.id); }
   if (a === 'ygundo') { e.stopPropagation(); return ygSetManual(d.id, null); }
   if (a === 'ygshow') { state.ygShowDone = true; renderList(); return; }
