@@ -645,7 +645,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); ygAlert.exp.clear(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -903,6 +903,10 @@ setInterval(() => {
   if (state.tab === 'inq' && !document.hidden) iqTick();
   const opsHot = opsOpen().filter(d => d.urgent && (!ms(d.deadlineAt) || ms(d.deadlineAt) > Date.now()));   // 긴급 OTA 알림: 처리 완료 전·기한 전이면 10분마다 다시 울림
   if (opsHot.length && Date.now() - (iqAlert.lastOps || 0) > 600000) { iqAlert.lastOps = Date.now(); chime('urgent'); }
+  if (state.ygLoaded && ygAlert.primed) {   // 체크 후 기한이 지난 건은 한 번 다시 알린다
+    const fresh = state.yg.filter(y => { if (!ygParkOn(y) || ygPark(y)) return false; const k = y.id + '|' + ms(y.staffCheckedAt); if (ygAlert.exp.has(k)) return false; ygAlert.exp.add(k); return true; });
+    if (fresh.length) ygFire(fresh);
+  }
 }, 20000);
 let flash = false;
 setInterval(() => {
@@ -1277,7 +1281,7 @@ function renderList() {
      entry=입력 대기, cancel=여기어때 취소됐는데 호텔스토리에 유효 예약 있음, dup=같은 번호로 2건 이상 입력, hsCancelled=호텔스토리에서만 취소됨.
      체크아웃이 지난 건은 할 일에서 뺀다(지난 건 목록에는 남음). */
 const YG_LIMIT = 150;
-const ygAlert = { primed: false, seen: new Map() };
+const ygAlert = { primed: false, seen: new Map(), exp: new Set() };
 const YG_LABEL = { entry: '호텔스토리 입력 대기', cancel: '호텔스토리 취소 필요', dup: '호텔스토리 중복 입력', hsCancelled: '호텔스토리에서만 취소됨' };
 function ygState(y) {
   if (!y || !y.status || y.manualAt) return '';
@@ -1288,7 +1292,22 @@ function ygState(y) {
   if (n === 1) return '';
   return y.hsNo ? 'hsCancelled' : 'entry';
 }
-const ygOpen = () => state.yg.filter(y => ygState(y));
+/* 담당자 체크 → '호텔스토리 메일 대기'로 이동 (2026-12-20 보스: 취소 처리 완료를 체크했으면 배지가 없어져야 한다)
+   - 1단계 체크(staffChecked, 체크 시점 status 일치)를 한 건은 배지·상단 경고·반복 소리에서 빠지고 아래 '메일 대기' 구역에 차분하게 남는다. 카드는 사라지지 않는다.
+   - 체크만 하고 실제 처리를 안 한 실수를 막기 위해 YG_PARK_H 시간 안에 호텔스토리 메일이 안 오면 다시 입력 대기/취소 필요로 올라오고 한 번 알린다.
+   - 수집기는 08~21시에만 메일을 읽으므로, 재표시 시각이 그 밖이면 다음 09시로 미룬다(밤에 체크한 건이 오탐으로 올라오지 않게).
+   - 호텔스토리 메일이 오면(ygState가 비면) 기존대로 정리된다. 점장이 체크를 해제하면 즉시 되돌아온다. */
+const YG_PARK_H = 2;
+const YG_PARK = { cancel: true, entry: true };   // 어떤 상태에서 체크가 '메일 대기'로 옮기는지(entry는 보스 결정에 따라 조정)
+function ygParkUntil(at) {
+  let e = at + YG_PARK_H * 3600e3; const k = new Date(e + 9 * 3600e3), h = k.getUTCHours();
+  if (h >= 21 || h < 8) { const d = new Date(Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate() + (h >= 21 ? 1 : 0), 9, 0, 0)); e = d.getTime() - 9 * 3600e3; }
+  return e;
+}
+const ygParkOn = y => { const st = ygState(y); return !!st && !!YG_PARK[st] && ygChecked(y); };
+const ygPark = y => ygParkOn(y) && Date.now() < ygParkUntil(ms(y.staffCheckedAt) || Date.now());
+const ygParked = () => state.yg.filter(ygPark);
+const ygOpen = () => state.yg.filter(y => ygState(y) && !ygPark(y));
 /* 2단계 = 기존 'PMS 반영' 체크(2026-12-20 보스 결정): 호텔스토리 메일이 와서 예약 탭 '미반영'에 생긴 건을 여기어때 카드에도 같이 보여 주고, 같은 체크(예약 문서 pmsChecked)를 누른다. 기록은 하나뿐이다.
    - 배지는 늘리지 않는다: 같은 건이 이미 PMS 미반영 숫자에 들어 있고, 여기어때 '입력 대기'에서는 호텔스토리 메일이 오면서 빠진다(건이 중간에 끊기지 않고 이어진다). */
 const ygHsNos = y => (y.hsList || []).filter(h => h && h.no).map(h => h.no);
@@ -1301,7 +1320,7 @@ function startYeogi() {
     unsubs.push(onSnapshot(query(collection(db, 'yeogiMails'), orderBy('lastMailAt', 'desc'), limit(YG_LIMIT)), s => {
       state.yg = s.docs.map(d => ({ id: d.id, ...d.data() })); state.ygLoaded = true; state.ygErr = false;
       const open = ygOpen(), key = y => `${ygState(y)}|${ms(y.lastMailAt)}|${y.hsActive || 0}`;
-      if (!ygAlert.primed) { open.forEach(y => ygAlert.seen.set(y.id, key(y))); ygAlert.primed = true; }
+      if (!ygAlert.primed) { open.forEach(y => ygAlert.seen.set(y.id, key(y))); state.yg.forEach(y => { if (ygParkOn(y) && !ygPark(y)) ygAlert.exp.add(y.id + '|' + ms(y.staffCheckedAt)); }); ygAlert.primed = true; }
       else {
         const fresh = open.filter(y => ygAlert.seen.get(y.id) !== key(y) && !y.quiet);
         open.forEach(y => ygAlert.seen.set(y.id, key(y)));
@@ -1344,6 +1363,11 @@ function ygChkHtml(y) {
   return `<button type="button" class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${done && state.staff.role !== 'admin' ? 'aria-disabled="true"' : ''} data-act="ygchk" data-id="${esc(y.id)}">
     <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(y.staffCheckedByName || '')}</b><small>${fmtT(ms(y.staffCheckedAt))} ${hsCx ? '취소 처리 완료' : cancel ? '확인 완료' : '입력 완료'}</small>` : `<b>${hsCx ? '취소 처리 확인' : cancel ? '담당자 확인' : '입력 완료 확인'}</b><small>${hint}</small>`}</span></button>`;
 }
+function ygExpNote(y) {   // 체크한 뒤 기한이 지나도 호텔스토리 메일이 없는 건
+  if (!ygParkOn(y) || ygPark(y)) return '';
+  const h = Math.max(1, Math.floor((Date.now() - (ms(y.staffCheckedAt) || Date.now())) / 3600e3));
+  return `체크한 지 ${h}시간이 지났는데 호텔스토리 메일이 없습니다 · `;
+}
 function ygPmsChkHtml(y, pms) {
   if (!state.pendingLoaded || !ygHsNos(y).length) return '';
   if (pms) return `<button type="button" class="chk${state.busy.has(pms.id) ? ' busy' : ''}" role="checkbox" aria-checked="false" data-act="check" data-no="${esc(pms.id)}">
@@ -1372,7 +1396,7 @@ async function ygToggleCheck(id) {
   } finally { state.ygBusy.delete(id); renderList(); }
 }
 function ygCardHtml(y) {
-  const st = ygState(y), need = !!st, pms = need ? null : ygPmsRes(y), cancel = y.status === 'CANCELLED', open = state.open === 'yg:' + y.id, admin = state.staff.role === 'admin';
+  const st = ygState(y), park = ygPark(y), need = !!st && !park, pms = st ? null : ygPmsRes(y), cancel = y.status === 'CANCELLED', open = state.open === 'yg:' + y.id, admin = state.staff.role === 'admin';
   const tag = cancel ? '<span class="tag t-cancel">취소</span>' : '<span class="tag t-new">확정</span>';
   const td = todayStr(), flag = need && st !== 'cancel' && y.checkIn && y.checkIn <= td ? `<span class="tag ${y.checkIn < td ? 't-past' : 't-today'}">${y.checkIn < td ? '체크인 지남' : '오늘 체크인'}</span>` : '';
   const hs = (y.hsList || []).filter(h => h && h.no);
@@ -1384,13 +1408,13 @@ function ygCardHtml(y) {
     hsCancelled: `여기어때는 유효한데 ${esc(hsTxt)} 가 취소됨`
   }[st];
   const doneTxt = y.manualAt ? `${esc(y.manualByName || '')} 직접 확인 · ${fmtT(ms(y.manualAt))}` : cancel ? (hs.length ? `호텔스토리도 취소됨 · ${esc(hsTxt)}` : '입력 전 취소 · 할 일 없음') : hs.length ? `입력됨 · ${esc(hsTxt)}` : '체크아웃 지남 · 연결 안 됨';
-  const status = `<div class="yg-st" role="status">${need ? `<span><b>${YG_LABEL[st]}</b><small>${sub}</small></span>` : pms ? `<span><b>호텔스토리 예약 도착</b><small>${PMS_LAB[pms.actionNeeded] || 'PMS 반영'}을 확인해 주세요 · ${esc(pms.id)}</small></span>` : `<span><b>${y.manualAt ? '직접 확인' : '처리됨'}</b><small>${doneTxt}</small></span>`}</div>`;
+  const status = `<div class="yg-st" role="status">${need ? `<span><b>${YG_LABEL[st]}</b><small>${ygExpNote(y)}${sub}</small></span>` : park ? `<span><b>${st === 'cancel' ? '취소 처리 완료 · 호텔스토리 취소 메일 대기' : '입력 완료 · 호텔스토리 메일 대기'}</b><small>${esc(y.staffCheckedByName || '')} ${fmtT(ms(y.staffCheckedAt))} · ${fmtT(ygParkUntil(ms(y.staffCheckedAt) || Date.now()))}까지 메일이 안 오면 다시 알려 드립니다</small></span>` : pms ? `<span><b>호텔스토리 예약 도착</b><small>${PMS_LAB[pms.actionNeeded] || 'PMS 반영'}을 확인해 주세요 · ${esc(pms.id)}</small></span>` : `<span><b>${y.manualAt ? '직접 확인' : '처리됨'}</b><small>${doneTxt}</small></span>`}</div>`;
   const money = cancel ? `취소 정산 예정 <span class="yg-money">${won(y.cancelSettle)}</span>${y.cancelFeeRate ? ` · 수수료율 ${esc(y.cancelFeeRate)}` : ''}` : `정산 예정가 <span class="yg-money">${won(y.settlePrice)}</span> · 판매가 <span class="yg-money">${won(y.salePrice)}</span>`;
-  return `<article tabindex="0" class="row ${need || pms ? 'need' : 'done'} ${cancel && (need || !pms) ? 'cancel' : ''}" data-act="ygopen" data-id="${esc(y.id)}" aria-expanded="${open}">
+  return `<article tabindex="0" class="row ${need || pms ? 'need' : 'done'} ${cancel && (need || (!pms && !park)) ? 'cancel' : ''}" data-act="ygopen" data-id="${esc(y.id)}" aria-expanded="${open}">
     <div><div class="l1"><i class="sig" aria-hidden="true"></i>${tag}<span class="ch">여기어때</span>${flag}<span class="mono id">${esc(y.id)}</span><span class="age">${ago(ms(y.lastMailAt))}</span></div>
       <div class="l2"><span>${esc(y.guestName || '(고객명 없음)')}</span><span class="stay"><span class="num">${fmtD(y.checkIn)}</span><span class="nt num">${y.nights || '?'}박</span><span class="num">${fmtD(y.checkOut)}</span></span></div>
       <div class="l3">${esc(y.roomName || '(객실명 없음)')}${y.plan ? ` · ${esc(y.plan)}` : ''} · ${money}</div></div>
-    <div class="yg-side">${status}${need || pms || ygChecked(y) ? ygChkHtml(y) : ''}${need ? '' : ygPmsChkHtml(y, pms)}</div>${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
+    <div class="yg-side">${status}${need || park || pms || ygChecked(y) ? ygChkHtml(y) : ''}${st ? '' : ygPmsChkHtml(y, pms)}</div>${open ? ygDetailHtml(y, st, admin) : ''}</article>`;
 }
 function ygDetailHtml(y, st, admin) {
   const kv = (k, v, w) => `<div class="${w ? 'wide' : ''}"><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
@@ -1415,9 +1439,11 @@ function renderYeogi(box) {
   if (state.ygErr) { box.innerHTML = '<div class="empty"><b>여기어때 예약을 불러오지 못했습니다</b>새로고침해 주세요. 그동안은 지메일에서 여기어때 메일을 직접 확인해 주세요.</div>'; return; }
   const q = state.filter.q.trim().toLowerCase(), hit = y => !q || [y.id, y.guestName, y.phone, ...(y.hsList || []).map(h => h.no)].some(v => String(v || '').toLowerCase().includes(q));
   const open = [...ygOpen(), ...ygPmsWait()].filter(hit).sort((a, b) => ms(b.lastMailAt) - ms(a.lastMailAt) || String(b.id).localeCompare(String(a.id)));   // 2026-12-20 보스: 최근 메일이 위(종류 구분 없이). 취소 필요는 빨간 카드·상단 경고로 구별
+  const parked = ygParked().filter(hit).sort((a, b) => ms(b.staffCheckedAt) - ms(a.staffCheckedAt));
   const done = state.yg.filter(y => !ygState(y) && !ygPmsRes(y) && hit(y));
   const shown = state.ygShowDone ? done : done.slice(0, 10);
   box.innerHTML = (open.length ? open.map(ygCardHtml).join('') : `<div class="empty"><b>${q ? '조건에 맞는 여기어때 예약이 없습니다' : '호텔스토리에 입력할 여기어때 예약이 없습니다'}</b>${q ? '검색어를 바꿔 보세요.' : '여기어때 예약확인 메일이 오면 소리와 함께 바로 알려드립니다.'}</div>`)
+    + (parked.length ? `<p class="yg-sec">호텔스토리 메일 대기 · 체크한 건</p>${parked.map(ygCardHtml).join('')}` : '')
     + (done.length ? `<p class="yg-sec">처리된 여기어때 예약 · 최근 메일순</p>${shown.map(ygCardHtml).join('')}${done.length > shown.length ? `<button class="mini-btn" data-act="ygshow" style="margin:8px 4px">처리된 건 ${done.length - shown.length}건 더 보기</button>` : ''}` : '');
 }
 function ygManualDialog(id) {
