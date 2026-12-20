@@ -326,6 +326,7 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .yg-money{font-variant-numeric:tabular-nums}
 .yg-sec{margin:22px 4px 8px;font-size:13px;font-weight:700;color:var(--ink2)}
 .seg button .yg-n{display:inline-grid;place-items:center;min-width:20px;height:20px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--rust);color:var(--on-rust);font-size:11.5px;font-weight:800}
+.seg button .yg-n[hidden]{display:none}
 .linkbtn{display:inline-flex;align-items:center;min-height:42px;padding:0 16px;margin-top:14px;border-radius:999px;background:var(--surface2);box-shadow:inset 0 0 0 1.5px var(--line);text-decoration:none;color:var(--ink);font-weight:600;font-size:14px}
 
 /* 빈 상태 · 카드 · 통계 */
@@ -1096,7 +1097,7 @@ function renderPane() {
   if (state.tab === 'rsv') {
     const f = state.filter;
     p.innerHTML = `${goLinksHtml()}<div class="tools">
-      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="yg" aria-pressed="${f.scope === 'yg'}">여기어때 입력${ygOpen().length + ygPmsWait().length ? `<span class="yg-n" aria-label="${ygOpen().length + ygPmsWait().length}건">${ygOpen().length + ygPmsWait().length}</span>` : ''}</button><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영</button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button><button data-act="scope" data-v="date" aria-pressed="${f.scope === 'date'}">날짜별</button></div>
+      <div class="seg" role="group" aria-label="보기"><button data-act="scope" data-v="yg" aria-pressed="${f.scope === 'yg'}">여기어때 입력<span class="yg-n" data-seg="yg" hidden></span></button><button data-act="scope" data-v="pending" aria-pressed="${f.scope === 'pending'}">미반영<span class="yg-n" data-seg="pending" hidden></span></button><button data-act="scope" data-v="all" aria-pressed="${f.scope === 'all'}">전체</button><button data-act="scope" data-v="date" aria-pressed="${f.scope === 'date'}">날짜별</button></div>
       ${f.scope === 'yg' ? '' : `<select class="field" id="fch" aria-label="채널">${channelOpts()}</select>`}
       <div class="search grow"><span class="ico" aria-hidden="true">${I.search}</span><input class="field" id="fq" type="search" placeholder="접수번호 · 고객명 · 채널예약번호" value="${esc(f.q)}" aria-label="검색"></div></div>${f.scope === 'date' ? dateToolsHtml() : ''}<div class="list" id="listBox"></div>`;
     if ($('#fch')) $('#fch').onchange = e => { f.channel = e.target.value; renderList(); };   // 여기어때 입력 보기에는 채널 선택이 없다
@@ -1262,7 +1263,16 @@ function pendingNewestFirst(a, b) {
   if (!ta !== !tb) return ta ? 1 : -1;
   return (tb - ta) || String(b.id).localeCompare(String(a.id));
 }
+/* 예약 메뉴 숫자 = '여기어때 입력' 숫자 + '미반영' 숫자 (2026-12-20 보스: 배지가 1이면 어느 보기에 할 일이 있는지 보여 달라)
+   - 메뉴: state.pending.length + ygOpen().length (renderChrome). 두 집합은 겹치지 않는다: 호텔스토리 메일이 와서 미반영에 들어온 건은 ygState가 비어 ygOpen에서 빠진다.
+   - 그래서 여기어때 입력 숫자는 ygOpen()만 센다(미반영으로 넘어간 건은 미반영 숫자에 있다). 0이면 숨기고, 아직 불러오지 못했으면 숨긴다. */
+function renderSegCounts() {
+  const set = (k, n, ok) => { const e = document.querySelector(`[data-seg="${k}"]`); if (!e) return; e.hidden = !(ok && n > 0); if (!e.hidden) { e.textContent = n; e.setAttribute('aria-label', `${n}건`); } };
+  set('yg', ygOpen().length, state.ygLoaded && !state.ygErr);
+  set('pending', state.pending.length, state.pendingLoaded);
+}
 function renderList() {
+  renderSegCounts();
   const box = $('#listBox'); if (!box) return;
   const f = state.filter, q = f.q.trim().toLowerCase();
   if (f.scope === 'date') return renderByDate(box);
