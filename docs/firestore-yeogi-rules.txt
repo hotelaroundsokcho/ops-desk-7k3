@@ -7,8 +7,42 @@
     // 점장(관리자)만 '직접 확인'(채널예약번호를 다르게 입력해 자동 연결이 안 된 건 닫기)과 그 되돌리기를 할 수 있다.
     //   - 바꿀 수 있는 필드는 manualAt·manualBy·manualByName·manualNote 4개뿐(넣기 또는 4개 모두 지우기).
     //   - 넣을 때: 본인 uid·이름, 서버 시각, 메모 2~80자.
+    // [12/20 추가] 메일 없이 받은 예약 직접 등록(카톡 알림톡만 온 건): 직원 누구나 만들 수 있고(본인 uid·이름·서버 시각, regSource='kakao'),
+    //   예약번호 형식·날짜·금액을 규칙이 확인한다. 등록한 사람 또는 점장만, 여기어때 메일이 합쳐지기 전까지 지울 수 있다.
+    //   이미 있는 문서는 create 가 아니므로 덮어쓸 수 없다(수집기가 만든 문서는 안전).
     match /yeogiMails/{id} {
       function ygNx() { return request.resource.data; }
+      function ygRegKeys() { return ['rsvNo', 'status', 'guestName', 'checkIn', 'checkOut', 'nights', 'roomName', 'salePrice', 'hsList', 'hsNo', 'hsStatus', 'hsActive', 'hsCheckedAt', 'lastMailAt', 'lastType', 'regSource', 'regBy', 'regByName', 'regAt']; }
+      function ygDate(v) { return v is string && v.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'); }
+      function ygRegOk() {
+        return isStaff()
+          && id.matches('^[0-9]{10}[0-9A-Z]{4}YE[0-9]$')
+          && ygNx().keys().hasOnly(ygRegKeys())
+          && ygNx().keys().hasAll(['rsvNo', 'status', 'guestName', 'checkIn', 'checkOut', 'nights', 'roomName', 'hsList', 'hsNo', 'hsActive', 'lastMailAt', 'regSource', 'regBy', 'regByName', 'regAt'])
+          && ygNx().rsvNo == id
+          && ygNx().status == 'CONFIRMED'
+          && ygNx().regSource == 'kakao'
+          && ygNx().regBy == request.auth.uid
+          && ygNx().regByName == myName()
+          && ygNx().regAt == request.time
+          && ygNx().lastMailAt == request.time
+          && ygNx().get('hsCheckedAt', request.time) == request.time
+          && ygNx().get('lastType', 'MANUAL') == 'MANUAL'
+          && ygNx().guestName is string && ygNx().guestName.size() >= 1 && ygNx().guestName.size() <= 30
+          && ygNx().roomName is string && ygNx().roomName.size() >= 1 && ygNx().roomName.size() <= 60
+          && ygDate(ygNx().checkIn) && ygDate(ygNx().checkOut) && ygNx().checkIn < ygNx().checkOut
+          && ygNx().nights is int && ygNx().nights >= 1 && ygNx().nights <= 60
+          && ygNx().get('salePrice', 0) is int && ygNx().get('salePrice', 0) >= 0 && ygNx().get('salePrice', 0) <= 99999999
+          && ygNx().hsList is list && ygNx().hsList.size() <= 10
+          && ygNx().hsNo is string && ygNx().hsNo.size() <= 11
+          && ygNx().hsActive is int && ygNx().hsActive >= 0 && ygNx().hsActive <= 10;
+      }
+      function ygRegDeleteOk() {
+        return isStaff()
+          && resource.data.get('regSource', '') == 'kakao'
+          && !resource.data.keys().hasAny(['confirmMsgId', 'cancelMsgId'])
+          && (isAdmin() || resource.data.get('regBy', '') == request.auth.uid);
+      }
       function ygKeys() { return ['manualAt', 'manualBy', 'manualByName', 'manualNote']; }
       function ygSc() { return ['staffChecked', 'staffCheckedBy', 'staffCheckedByName', 'staffCheckedAt', 'staffCheckedFor']; }
       function ygManualOk() {
@@ -47,7 +81,9 @@
           );
       }
       allow read: if isStaff();
+      allow create: if ygRegOk();
       allow update: if ygManualOk() || ygCheckOk();
+      allow delete: if ygRegDeleteOk();
       match /events/{e} {
         allow read: if isStaff();
       }
