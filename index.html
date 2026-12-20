@@ -1333,9 +1333,10 @@ function ygBanners() {
 const ygChecked = y => y.staffChecked === true && y.staffCheckedFor === y.status;
 function ygChkHtml(y) {
   const done = ygChecked(y), busy = state.ygBusy.has(y.id), cancel = y.status === 'CANCELLED';
-  const hint = cancel ? '취소 내용을 봤으면 눌러 주세요' : '확인했으면 눌러 주세요';
+  const hsCx = cancel && ((y.hsList || []).some(h => h && h.no) || ygState(y) === 'cancel');   // 호텔스토리에 입력돼 있던 취소 건(2026-12-20 보스: '호텔스토리에서 취소 처리를 마쳤다' 뜻)
+  const hint = hsCx ? '호텔스토리에서 취소 처리를 마쳤으면 눌러 주세요' : cancel ? '취소 내용을 봤으면 눌러 주세요' : '확인했으면 눌러 주세요';
   return `<button type="button" class="chk${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${done && state.staff.role !== 'admin' ? 'aria-disabled="true"' : ''} data-act="ygchk" data-id="${esc(y.id)}">
-    <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(y.staffCheckedByName || '')}</b><small>${fmtT(ms(y.staffCheckedAt))} 확인 완료</small>` : `<b>담당자 확인</b><small>${hint}</small>`}</span></button>`;
+    <span class="box" aria-hidden="true">${I.check}</span><span>${done ? `<b>${esc(y.staffCheckedByName || '')}</b><small>${fmtT(ms(y.staffCheckedAt))} ${hsCx ? '취소 처리 완료' : '확인 완료'}</small>` : `<b>${hsCx ? '취소 처리 확인' : '담당자 확인'}</b><small>${hint}</small>`}</span></button>`;
 }
 async function ygToggleCheck(id) {
   const y = state.yg.find(x => x.id === id), u = state.staff; if (!y || !u || state.ygBusy.has(id)) return;
