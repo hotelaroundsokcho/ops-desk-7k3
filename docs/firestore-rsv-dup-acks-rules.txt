@@ -1,0 +1,22 @@
+// ── rsvDupAcks: 중복 의심 처리 기록(2026-12-20) ─────────────────────────────────────
+// 운영 규칙의 다른 최상위 match 블록들(checkinGapAcks 등) 옆, 마지막 `match /{document=**}` 차단 블록 앞에 넣는다.
+// 호텔스토리에서 같은 예약이 두 번 입력돼 담당자가 한 건을 삭제하면 삭제 메일이 오지 않아 콘솔에 중복 의심이 계속 남는다.
+// 담당자가 '중복 처리 완료'를 체크하면 묶음 키(접수번호를 정렬해 '_' 로 이은 것)를 문서 id 로 기록한다. 기록은 새 문서로만 쌓고 수정은 없다. 취소(삭제)는 점장만.
+match /rsvDupAcks/{key} {
+  allow read: if isStaff();
+  allow create: if isStaff()
+    && request.resource.data.keys().hasOnly(['key', 'ids', 'resolution', 'deletedId', 'by', 'byName', 'at'])
+    && request.resource.data.key == key
+    && key.matches('^H[0-9]{10}(_H[0-9]{10})+$')
+    && request.resource.data.ids is list
+    && request.resource.data.ids.size() >= 2 && request.resource.data.ids.size() <= 10
+    && request.resource.data.resolution in ['deleted', 'keep']
+    && request.resource.data.deletedId is string
+    && ( (request.resource.data.resolution == 'deleted' && request.resource.data.deletedId in request.resource.data.ids)
+         || (request.resource.data.resolution == 'keep' && request.resource.data.deletedId == '') )
+    && request.resource.data.by == request.auth.uid
+    && request.resource.data.byName == myName()
+    && request.resource.data.at == request.time;
+  allow update: if false;
+  allow delete: if isAdmin();
+}
