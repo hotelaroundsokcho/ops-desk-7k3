@@ -3,7 +3,7 @@
  * 이름 매칭·명단은 하지 않는다. 건수만 비교한다.
  *
  * 계산(보스 결정 12-13: '채널별 부족분 합'):
- *   예약 = reservations 중 checkIn == 운영일, 취소(CANCELLED) 제외. 날짜 변경은 수집기가 checkIn 을 새 날짜로 고쳐 둔다.
+ *   예약 = reservations 중 checkIn == 운영일, 취소(CANCELLED) 제외. 날짜 변경 메일은 수집기가 checkIn 을 새 날짜로 고쳐 둔다. 메일이 안 오는 수동 변경은 manualCheckIn(아래 effCheckIn).
  *   접수 = guestLogs 중 checkin == 운영일, 체크인 접수만, 합쳐진(mergedInto) 접수 제외, 같은 전화번호는 1건.
  *   채널마다 max(0, 예약 − 접수) 를 더한다. 게스트가 '기타'로 고른 접수는 어느 채널도 메우지 않고 따로 알린다.
  *   → 한 채널의 남는 접수(직접예약·재접수 등)가 다른 채널의 미접수를 가리지 않게 하기 위함. 대신 채널을 잘못 고른 접수 때문에 실제보다 많게 나올 수 있다.
@@ -51,6 +51,17 @@ export function chanKey(name) {
 }
 const chanLabel = k => (CH.find(c => c[0] === k) || [k, '기타'])[1];
 const digits = v => String(v || '').replace(/\D/g, '');
+
+/** 수동 일정변경(2026-12-20): 호텔스토리에서 담당자가 일정을 직접 바꾸면 변경 메일이 오지 않는다. 콘솔에서 입력한 새 날짜는
+ *  manualCheckIn/manualCheckOut 에 따로 있고, 입력 당시 체크인(manualFrom)이 지금 checkIn 과 같을 때만 유효하다.
+ *  그 뒤 호텔스토리 메일이 checkIn 을 바꾸면 자동으로 무시된다(메일 우선). index.html 의 effDates 와 같은 규칙이어야 한다. */
+export const effCheckIn = r => (r && r.manualCheckIn && r.manualCheckOut && r.manualFrom === r.checkIn) ? r.manualCheckIn : (r && r.checkIn);
+/** 운영일 예약: 저장된 체크인이 그 날인 건(A)과 수동 체크인이 그 날인 건(B)을 합치고, 유효 체크인이 운영일인 것만 남긴다. */
+export function mergeRsv(a, b, day) {
+  const m = new Map();
+  for (const r of [...(a || []), ...(b || [])]) if (r && r.id != null && effCheckIn(r) === day) m.set(r.id, r);
+  return [...m.values()];
+}
 
 /** 미접수 계산. rsv: reservations 문서들, gl: guestLogs 문서들(같은 운영일) */
 export function computeGap(rsv, gl) {
@@ -179,11 +190,15 @@ export function start(ctx) {
 
   function subscribe() {
     unsubs.splice(0).forEach(f => { try { f(); } catch (e) { console.error(e); } });
-    S.day = opDay(now()); S.rsv = null; S.gl = null; S.acks = []; S.acksLoaded = false; S.err = {};
+    S.day = opDay(now()); S.rsv = null; S.rsvA = null; S.rsvB = null; S.gl = null; S.acks = []; S.acksLoaded = false; S.err = {};
     const day = S.day;
     try {
+      const comb = () => { if (S.rsvA && S.rsvB) { S.rsv = mergeRsv(S.rsvA, S.rsvB, day); delete S.err.rsv; } safeRefresh(); };
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'reservations'), fs.where('checkIn', '==', day)),
-        s => { if (day !== S.day) return; S.rsv = s.docs.map(read); delete S.err.rsv; safeRefresh(); }, fail('rsv')));
+        s => { if (day !== S.day) return; S.rsvA = s.docs.map(read); comb(); }, fail('rsv')));
+      // 수동 일정변경으로 오늘로 옮겨 온 건. 이 조회가 실패하면 '계산하지 못함'으로 보인다(조용히 빠지지 않게).
+      unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'reservations'), fs.where('manualCheckIn', '==', day)),
+        s => { if (day !== S.day) return; S.rsvB = s.docs.map(read); comb(); }, fail('rsv')));
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'guestLogs'), fs.where('checkin', '==', day)),
         s => { if (day !== S.day) return; S.gl = s.docs.map(read); delete S.err.gl; safeRefresh(); }, fail('gl')));
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'checkinGapAcks'), fs.where('day', '==', day)),
