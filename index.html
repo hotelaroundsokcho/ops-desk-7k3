@@ -2433,7 +2433,9 @@ async function joinSame(id, ids) {
   if (!p || p.list.map(o => o.id).join(' ') !== ids) { toast('접수 내용이 바뀌었어요. 다시 확인해 주세요.'); return guestRender(); }
   const keys = p.hides.map(o => 'm:' + o.id); if (keys.some(k => state.busy.has(k))) return;
   const diffs = sgDiffs(p.full);
-  if (diffs.length && !confirm(`보낸 내용이 서로 다릅니다.\n${diffs.map(d => `${d.label}: ${d.seq.join(' → ')}`).join('\n')}\n\n같은 예약이 맞으면 한 건으로 정리할까요?\n(객실을 2개 예약한 손님이면 취소를 누르세요)`)) return;
+  // 내용이 같아도 객실 2개 예약일 수 있어 항상 한 번 묻는다(2026-12-25 보스 결정)
+  const head = diffs.length ? `보낸 내용이 서로 다릅니다.\n${diffs.map(d => `${d.label}: ${d.seq.join(' → ')}`).join('\n')}\n\n` : '';
+  if (!confirm(`${head}객실 2개를 예약한 손님은 아닌가요?\n\n객실이 1개면 '확인'을 눌러 ${p.full.length}건을 한 건으로 정리합니다.\n2개면 '취소'를 누르세요.`)) return;
   const rows = p.hides.map(o => {
     const log0 = o.mergeLog || [];
     return { o, data: { mergedInto: p.keep.id, mergedBooker: p.keep.id, mergedBy: u.uid, mergedByName: u.name || '', mergedAt: serverTimestamp(), mergeLog: [...(log0.length >= MERGE_LOG_MAX ? log0.slice(1) : log0), mergeEntry('merge', p.keep.id)] } };
