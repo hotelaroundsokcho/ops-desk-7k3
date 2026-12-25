@@ -250,13 +250,16 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .gcard .chk.key[aria-checked=true] .box svg{stroke:var(--key-check)}
 .gcard .chk.key.ready b,.gcard .chk.key[aria-checked=true] b{color:var(--key-ink)}
 .gcard .chk.key.ready small,.gcard .chk.key[aria-checked=true] small{color:var(--key-ink2);opacity:1}
-/* 차량등록 체크(2026-12-16 보스 요청): 객실키(바나나색)·담당자 확인(유리색)과 구분되는 바다색 */
+/* 주차 체크 — 지하주차장 등록·공용주차장 안내(2026-12-16 차량등록, 2026-12-25 둘로 나눔): 객실키(바나나색)·담당자 확인(유리색)과 구분되는 바다색 */
 .gcard .chk.car.ready,.gcard .chk.car[aria-checked=true]{background:var(--sea-t);box-shadow:inset 0 0 0 1.5px var(--sea)}
 .gcard .chk.car.ready .box{border-color:var(--sea);background:var(--surface)}
 .gcard .chk.car[aria-checked=true] .box{background:var(--sea);border-color:var(--sea)}
 .gcard .chk.car[aria-checked=true] .box svg{stroke:var(--on-sea)}
 .gcard .chk.car.ready b,.gcard .chk.car[aria-checked=true] b{color:var(--sea-d)}
 .gcard .chk.car.ready small,.gcard .chk.car[aria-checked=true] small{color:var(--ink2);opacity:1}
+/* 주차 체크 2칸(2026-12-25): 넓은 화면은 나란히, 좁은 화면은 아래로 줄바꿈 */
+.gpark{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:12px}
+.gcard .gpark .chk{margin-top:0}
 /* 차량번호 복사 버튼(2026-12-16) */
 .gcopy{display:inline-grid;place-items:center;width:32px;height:32px;margin:-6px 0 -6px 2px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink2);vertical-align:middle;cursor:pointer;transition:background .15s,color .15s}
 .gcopy svg{width:17px;height:17px}
@@ -2467,7 +2470,7 @@ function guestCard(x) {
     [mn.booker, ...mn.stayers].filter(o => o.id !== x.id && o.phone).forEach(o => body.push(kv(`${esc(o.guestName || '이름 없음')} 연락처`, `<a href="tel:${esc(String(o.phone).replace(/[^0-9+]/g, ''))}">${esc(o.phone)}</a>`)));
   }
   return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}${title}<span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? carChkHtml(x) + keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? parkHtml(x) + keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
    - 기본은 '오늘'(한국 시간). 오늘 접수는 실시간 목록(최근 150건)에서 오늘 것만 골라 보여 주므로 새 접수가 바로 뜬다.
@@ -2545,7 +2548,7 @@ function bindGuest() {
   p.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { state.guestFilter = b.dataset.g; renderGuest(); }; });
   p.querySelectorAll('[data-gchk]').forEach(b => { b.onclick = () => toggleGuestCheck(b.dataset.gchk); });
   p.querySelectorAll('[data-gkey]').forEach(b => { b.onclick = () => toggleKey(b.dataset.gkey); });
-  p.querySelectorAll('[data-gcar]').forEach(b => { b.onclick = () => toggleCar(b.dataset.gcar); });
+  p.querySelectorAll('[data-gpark]').forEach(b => { b.onclick = () => togglePark(b.dataset.id, b.dataset.gpark); });
   p.querySelectorAll('[data-gcopy]').forEach(b => { b.onclick = () => copyCar(b); });
   p.querySelectorAll('[data-mjoin]').forEach(b => { b.onclick = () => joinGuests(b.dataset.mjoin, b.dataset.other, b.dataset.booker); });
   p.querySelectorAll('[data-msep]').forEach(b => { b.onclick = () => separateGuests(b.dataset.msep, b.dataset.other); });
@@ -2567,18 +2570,26 @@ function bindGuest() {
     else if (a === 'reload' && state.guestDay) loadGuestDay(state.guestDay);
   }; });
 }
-/* ───────── 차량번호 복사·차량등록 체크 (2026-12-16 보스 요청) ─────────
+/* ───────── 차량번호 복사·주차 체크 2칸 (2026-12-16 보스 요청, 2026-12-25 둘로 나눔) ─────────
    - 복사: 카드 상단 '차량 ○○○' 옆 버튼. 게스트가 적은 차량번호 글자 그대로(앞뒤 공백만 뺌) 클립보드에 넣는다.
      navigator.clipboard 가 안 되면(권한·옛 브라우저) 숨긴 textarea + execCommand('copy') 로 다시 시도, 그래도 안 되면 직접 복사하라고 안내.
-   - 차량등록 체크: 객실키 발급과 같은 규칙(보스 결정 12/16). 담당자 확인이 끝난 체크인 접수에만, 차량번호(숫자 4자 이상)가 있을 때만 보인다.
-     체크는 직원 누구나 본인 명의·서버 시각. 취소는 체크한 본인 또는 점장만. 체크·취소마다 carLog 에 1건(최근 30건, 규칙으로 강제).
-     체크 순간의 차량번호를 carRegNumber 에 복사해 둔다(규칙이 원본 carNumber 와 같은지 검사).
-   - 객실키와 달리 객실 수정·확인 해제·합치기는 막지 않는다(차량등록은 객실과 무관). */
+   - 주차 체크 2칸: '지하주차장 등록'(예전 '차량등록'. 필드 carReg* 를 그대로 써서 기존 체크·이력이 이어진다)과 '공용주차장 안내'(필드 lotGuide*).
+     두 칸은 서로 독립이다(둘 다 체크 가능). 규칙은 객실키 발급과 같다(보스 결정 12/16): 담당자 확인이 끝난 체크인 접수에만, 차량번호(숫자 4자 이상)가 있을 때만 보인다.
+     체크는 직원 누구나 본인 명의·서버 시각. 취소는 체크한 본인 또는 점장만. 체크·취소마다 carLog / lotLog 에 1건(최근 30건, 규칙으로 강제).
+     체크 순간의 차량번호를 carRegNumber / lotGuideNumber 에 복사해 둔다(규칙이 원본 carNumber 와 같은지 검사).
+   - 객실키와 달리 객실 수정·확인 해제·합치기는 막지 않는다(주차는 객실과 무관). */
 const CAR_LOG_MAX = 30;
 const carHas = x => !!carKey(x.carNumber);
 const carText = x => String(x.carNumber || '').trim();
-const carReady = x => x.kind === 'checkin' && carHas(x) && !!x.checked && !x.carReg && !x.mergedInto;
-const carCanUndo = x => !!x.carReg && !!state.staff && (state.staff.role === 'admin' || x.carRegBy === state.staff.uid);   // 체크한 본인 또는 점장
+// f: 문서 필드 이름, act: 이력에 남기는 체크 동작 이름(Firestore 규칙과 같아야 한다)
+const PARK = {
+  car: { title: '지하주차장 등록', hint: '지하주차장에 등록했으면 눌러 주세요', act: 'reg',
+    f: { on: 'carReg', by: 'carRegBy', byName: 'carRegByName', at: 'carRegAt', num: 'carRegNumber', cBy: 'carCancelBy', cByName: 'carCancelByName', cAt: 'carCancelAt', log: 'carLog' } },
+  lot: { title: '공용주차장 안내', hint: '공용주차장을 안내했으면 눌러 주세요', act: 'guide',
+    f: { on: 'lotGuide', by: 'lotGuideBy', byName: 'lotGuideByName', at: 'lotGuideAt', num: 'lotGuideNumber', cBy: 'lotCancelBy', cByName: 'lotCancelByName', cAt: 'lotCancelAt', log: 'lotLog' } }
+};
+const parkReady = (x, k) => x.kind === 'checkin' && carHas(x) && !!x.checked && !x[PARK[k].f.on] && !x.mergedInto;
+const parkCanUndo = (x, k) => !!x[PARK[k].f.on] && !!state.staff && (state.staff.role === 'admin' || x[PARK[k].f.by] === state.staff.uid);   // 체크한 본인 또는 점장
 function carNumHtml(x) {
   const v = carText(x); if (!v) return '';
   return `${esc(v)}<button type="button" class="gcopy" data-gcopy="${esc(v)}" aria-label="차량번호 ${esc(v)} 복사" title="차량번호 복사">${I.copy}</button>`;
@@ -2602,51 +2613,54 @@ async function copyCar(btn) {
   if (back) btn.focus();
   setTimeout(() => { if (!btn.isConnected) return; btn.classList.remove('done'); btn.innerHTML = I.copy; btn.setAttribute('aria-label', `차량번호 ${v} 복사`); }, 1600);
 }
-function carHist(x) {
-  const log = x.carLog || [];
+function parkHist(x, k) {
+  const P = PARK[k], log = x[P.f.log] || [];
   if (!log.length) return '';
-  const lab = { reg: '차량등록', cancel: '차량등록 취소' };
-  return `<details class="khist"><summary>차량등록 이력 ${log.length}건</summary><ul>${[...log].reverse().map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(lab[e.action] || e.action)}${e.car ? ` (${esc(e.car)})` : ''}</li>`).join('')}</ul></details>`;
+  const lab = { [P.act]: P.title, cancel: P.title + ' 취소' };
+  return `<details class="khist"><summary>${P.title} 이력 ${log.length}건</summary><ul>${[...log].reverse().map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(lab[e.action] || e.action)}${e.car ? ` (${esc(e.car)})` : ''}</li>`).join('')}</ul></details>`;
 }
-function carChkHtml(x) {
-  const done = !!x.carReg;
-  if (!done && !carHas(x)) return carHist(x);   // 차량 없는 예약은 체크 칸을 숨긴다(이력이 있으면 이력만)
-  if (!done && x.mergedInto) return carHist(x);
-  const ready = carReady(x), busy = state.busy.has('c:' + x.id);
-  const hint = !x.checked ? '담당자 확인 후 누를 수 있어요' : '주차 차량등록을 마쳤으면 눌러 주세요';
-  const canToggle = ready || (done && carCanUndo(x));
-  const num = x.carRegNumber || carText(x);
-  const doneTxt = `<b>${esc(x.carRegByName || '')}</b><small>${fmtT(ms(x.carRegAt) || Date.now())} 차량등록 완료${num ? ` · ${esc(num)}` : ''}</small>`;
-  return `<button class="chk car${ready ? ' ready' : ''}${!done && !ready ? ' noroom' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${canToggle ? '' : 'aria-disabled="true"'} data-gcar="${esc(x.id)}"${done ? ` title="${carCanUndo(x) ? '잘못 눌렀다면 다시 눌러 차량등록을 취소할 수 있어요' : '차량등록 취소는 체크한 직원이나 점장만 할 수 있어요'}"` : ''}>
-      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? doneTxt : `<b>차량등록</b><small>${hint}</small>`}</span></button>${carHist(x)}`;
+function parkBtn(x, k) {
+  const P = PARK[k], done = !!x[P.f.on];
+  if (!done && (!carHas(x) || x.mergedInto)) return '';   // 차량 없는 예약·합쳐진 접수는 체크 칸을 숨긴다
+  const ready = parkReady(x, k), busy = state.busy.has(k + ':' + x.id), undo = parkCanUndo(x, k);
+  const hint = !x.checked ? '담당자 확인 후 누를 수 있어요' : P.hint;
+  const num = x[P.f.num] || carText(x);
+  const doneTxt = `<b>${esc(x[P.f.byName] || '')}</b><small>${fmtT(ms(x[P.f.at]) || Date.now())} ${P.title}${num ? ` · ${esc(num)}` : ''}</small>`;
+  return `<button class="chk car${ready ? ' ready' : ''}${!done && !ready ? ' noroom' : ''}${busy ? ' busy' : ''}" role="checkbox" aria-checked="${done}" ${ready || undo ? '' : 'aria-disabled="true"'} data-gpark="${k}" data-id="${esc(x.id)}"${done ? ` title="${undo ? `잘못 눌렀다면 다시 눌러 ${P.title} 체크를 취소할 수 있어요` : `${P.title} 취소는 체크한 직원이나 점장만 할 수 있어요`}"` : ''}>
+      <span class="box" aria-hidden="true">${I.check}</span><span>${done ? doneTxt : `<b>${P.title}</b><small>${hint}</small>`}</span></button>`;
 }
-async function toggleCar(id) {
-  const bk = 'c:' + id; if (state.busy.has(bk)) return;
+function parkHtml(x) {
+  const btns = parkBtn(x, 'car') + parkBtn(x, 'lot');
+  return (btns ? `<div class="gpark">${btns}</div>` : '') + parkHist(x, 'car') + parkHist(x, 'lot');   // 체크 칸이 없어도 이력이 있으면 이력은 보인다
+}
+async function togglePark(id, k) {
+  const P = PARK[k]; if (!P) return;
+  const bk = k + ':' + id; if (state.busy.has(bk)) return;
   const r = [...state.guest, ...(state.guestDayRows || [])].find(x => x.id === id); if (!r) return;
   const u = state.staff; if (!u) return;
-  const want = !r.carReg;
-  const car = want ? carText(r) : (r.carRegNumber || '');
-  const label = car || '차량';
+  const f = P.f, want = !r[f.on];
+  const car = want ? carText(r) : (r[f.num] || '');
+  const label = `차량 ${car}`.trim();
   if (want) {
-    if (!carReady(r)) return toast(!carHas(r) ? '차량번호가 없는 접수입니다.' : !r.checked ? '담당자 확인을 먼저 눌러 주세요.' : '이 접수는 차량등록을 할 수 없어요.');
-    if (!confirm(`차량 ${label} 등록이 확실합니까?\n\n${r.guestName || '이름 없음'}님 · 확인을 누르면 내 이름과 지금 시각으로 기록됩니다.`)) return;
+    if (!parkReady(r, k)) return toast(!carHas(r) ? '차량번호가 없는 접수입니다.' : !r.checked ? '담당자 확인을 먼저 눌러 주세요.' : `이 접수는 ${P.title} 체크를 할 수 없어요.`);
+    if (!confirm(`${label} ${P.title}, 마친 것이 확실합니까?\n\n${r.guestName || '이름 없음'}님 · 확인을 누르면 내 이름과 지금 시각으로 기록됩니다.`)) return;
   } else {
-    if (!carCanUndo(r)) return toast(`차량등록 취소는 체크한 직원(${r.carRegByName || '알 수 없음'})이나 점장만 할 수 있어요.`);
-    if (!confirm(`차량 ${label} 등록 체크를 취소할까요?\n\n잘못 누른 경우에만 취소해 주세요. 취소한 사람과 시각은 이력에 남습니다.`)) return;
+    if (!parkCanUndo(r, k)) return toast(`${P.title} 취소는 체크한 직원(${r[f.byName] || '알 수 없음'})이나 점장만 할 수 있어요.`);
+    if (!confirm(`${label} ${P.title} 체크를 취소할까요?\n\n잘못 누른 경우에만 취소해 주세요. 취소한 사람과 시각은 이력에 남습니다.`)) return;
   }
-  const log0 = r.carLog || [];
-  const entry = { uid: u.uid, name: u.name || '', at: new Date(), action: want ? 'reg' : 'cancel', car };
-  const carLog = [...(log0.length >= CAR_LOG_MAX ? log0.slice(1) : log0), entry];
-  const data = want ? { carReg: true, carRegBy: u.uid, carRegByName: u.name || '', carRegAt: serverTimestamp(), carRegNumber: car, carLog }
-    : { carReg: false, carRegBy: null, carRegByName: null, carRegAt: null, carRegNumber: null, carCancelBy: u.uid, carCancelByName: u.name || '', carCancelAt: serverTimestamp(), carLog };
+  const log0 = r[f.log] || [];
+  const entry = { uid: u.uid, name: u.name || '', at: new Date(), action: want ? P.act : 'cancel', car };
+  const log = [...(log0.length >= CAR_LOG_MAX ? log0.slice(1) : log0), entry];
+  const data = want ? { [f.on]: true, [f.by]: u.uid, [f.byName]: u.name || '', [f.at]: serverTimestamp(), [f.num]: car, [f.log]: log }
+    : { [f.on]: false, [f.by]: null, [f.byName]: null, [f.at]: null, [f.num]: null, [f.cBy]: u.uid, [f.cByName]: u.name || '', [f.cAt]: serverTimestamp(), [f.log]: log };
   state.busy.add(bk); guestRender();
   try {
     await updateDoc(doc(db, 'guestLogs', id), data);
-    const patch = x => { if (x.id === id) Object.assign(x, data, want ? { carRegAt: new Date() } : { carCancelAt: new Date() }); };
+    const patch = x => { if (x.id === id) Object.assign(x, data, { [want ? f.at : f.cAt]: new Date() }); };
     (state.guestDayRows || []).forEach(patch);   // 지난 날짜 목록은 직접 맞춘다(오늘 목록은 구독이 갱신)
-    toast(want ? `차량 ${label} 등록이 완료되었습니다.` : `차량 ${label} 등록 체크를 취소했습니다.`);
+    toast(want ? `${label} ${P.title} 완료로 기록했습니다.` : `${label} ${P.title} 체크를 취소했습니다.`);
   } catch (e) {
-    console.error('[guestCar]', e);
+    console.error('[guestPark]', k, e);
     toast(e.code === 'permission-denied' ? '저장하지 못했습니다. 다른 직원이 먼저 처리했거나 권한이 없을 수 있어요. 목록을 새로 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없습니다.' : '저장하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.');
   } finally { state.busy.delete(bk); renderChrome(); guestRender(); }
 }
