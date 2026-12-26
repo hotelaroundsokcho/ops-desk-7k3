@@ -554,7 +554,7 @@ I.task = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-widt
 const now = new Date();
 const state = {
   user: null, staff: null, started: false, tab: 'rsv', blocked: '',
-  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, wDis: new Map(), wDisErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
+  pending: [], list: [], unparsed: [], inq: [], ops: [], inqLoaded: false, inqError: false, inqHb: null, inqHbLoaded: false, unpAcks: new Map(), unpAckErr: false, silAcks: new Map(), silAckErr: false, wDis: new Map(), wDisErr: false, inqFilter: { scope: 'open', channel: '' }, inqFull: new Set(), staffList: [], signups: [], suLoaded: false, suBusy: new Set(), guest: [], guestOld: new Map(), guestOldError: false, guestLoaded: false, guestError: false, guestFilter: 'all', guestSeenAt: 0, guestDay: '', guestDayRows: null, guestDayError: false, guestDaySeq: 0, keyView: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0 }, heartbeat: null, hbLoaded: false, pendingLoaded: false, listLoaded: false, dataError: false,
   yg: [], ygLoaded: false, ygErr: false, ygShowDone: false, ygBusy: new Set(),
   filter: { scope: 'pending', channel: '', q: '' }, byDate: { basis: 'checkIn', unit: 'day', day: '', rows: null, key: '', error: false, cut: false, seq: 0, show: 200 }, open: null, history: {}, busy: new Set(),
   stat: { month: `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, basis: 'receipt', channel: '', rows: null, loading: false, trend: null, pii: false },
@@ -652,7 +652,7 @@ function watchStaff(u) {
     if (first) { startData(); state.started ? mountMain() : mountGate(); }
   }, e => mountBlocked(e.code === 'permission-denied' ? '권한이 없습니다.' : '계정 확인 중 오류가 발생했습니다.')));
 }
-function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); ygAlert.exp.clear(); state.dupIds = new Set(); state.dupGroups = []; state.dupAcks = new Map(); state.dupAckErr = false; state.dupGone = new Set(); state.dupKey = undefined; state.dupSeen = new Set(); resetByDate(); }
+function stopData() { stopHandover(); stopWorkOrder(); stopTaxInv(); stopCheckinGap(); unsubs.forEach(f => f()); unsubs = []; alerts.primed = false; alerts.seen.clear(); state.pending = []; state.list = []; state.inq = []; state.ops = []; state.inqLoaded = false; state.inqError = false; state.inqHb = null; state.inqHbLoaded = false; state.unpAcks = new Map(); state.unpAckErr = false; state.silAcks = new Map(); state.silAckErr = false; state.wDis = new Map(); state.wDisErr = false; state.guest = []; goldStop(); state.guestLoaded = false; state.guestError = false; guestAlert.primed = false; guestAlert.seen.clear(); iqAlert.primed = false; iqAlert.seen.clear(); state.hbLoaded = false; state.pendingLoaded = false; state.listLoaded = false; state.dataError = false; state.signups = []; state.suLoaded = false; suAlert.primed = false; suAlert.seen.clear(); state.yg = []; state.ygLoaded = false; state.ygErr = false; ygAlert.primed = false; ygAlert.seen.clear(); ygAlert.exp.clear(); state.dupIds = new Set(); state.dupGroups = []; state.dupAcks = new Map(); state.dupAckErr = false; state.dupGone = new Set(); state.dupKey = undefined; state.dupSeen = new Set(); resetByDate(); }
 const onErr = e => { if (e.code === 'permission-denied' && state.staff) { mountBlocked('권한이 해제되었습니다.'); } else { console.error(e); state.dataError = true; renderChrome(); } };   // 구독이 끊기면 "모두 반영"으로 오인하지 않도록 오류 상태를 화면에 표시
 
 function startData() {
@@ -2151,6 +2151,7 @@ async function iqSetDone(id, done) {
    수집: 호텔체크인API(Apps Script)가 게스트 폼 접수 직후 Firestore guestLogs 에 기록(서비스 계정). 콘솔은 읽기만 한다.
    이 구독이 실패해도 예약·문의 기능에는 영향이 없어야 한다(오류는 이 탭 안에서만 표시). */
 function startGuestLogs() {
+  goldStart();
   unsubs.push(onSnapshot(query(collection(db, 'guestLogs'), orderBy('receivedAt', 'desc'), limit(150)),
     s => {
       state.guest = s.docs.map(d => ({ id: d.id, ...d.data() })); state.guestLoaded = true; state.guestError = false;
@@ -2166,6 +2167,7 @@ function startGuestLogs() {
         if (fresh.length) guestFire(fresh);
       }
       if (state.tab === 'guest' && !state.guestDay) markGuestSeen();   // 지난 날짜를 보는 중에는 새 접수를 본 것으로 치지 않음(배지 유지)
+      goldScan();
       renderChrome();
       if (!state.guestDay) guestRender();   // 지난 날짜 보기 중에는 실시간 갱신으로 화면을 다시 그리지 않음
       keyRender();   // 객실키발급현황 탭을 보는 중이면 새 값으로 갱신(날짜 고르는 중에는 건너뜀)
@@ -2194,10 +2196,58 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 /* 담당자 확인 체크 (2026-12-06): 접수 문서(guestLogs)에 누가·언제 확인했는지 기록 → 모든 PC에 같은 상태로 보인다.
    - 확인은 직원 누구나, 해제는 점장만(PMS 반영 체크와 같은 규칙). Firestore 규칙이 checked·checkedBy·checkedByName·checkedAt 4개 필드만 허용한다.
    - 숫자 배지 = 확인 전 접수 수. 이 기능 시작(GUEST_CHECK_SINCE) 이전 접수는 세지 않는다(지난 90일 기록이 한꺼번에 미확인으로 뜨는 것 방지).
-   - 실시간 목록(최근 150건) 안에서만 센다. */
+   - 실시간 목록(최근 150건)과 그 밖으로 밀려난 확인 전 접수(state.guestOld, 2026-12-26)를 함께 센다. */
 const GUEST_CHECK_SINCE = new Date('2026-12-06T00:00:00+09:00').getTime();
-const guestNeeds = x => !x.checked && ms(x.receivedAt) >= GUEST_CHECK_SINCE && !guestHidden(x);   // 합쳐져 숨은 접수는 건수에서 제외
-const guestOpen = () => state.guest.filter(guestNeeds);
+const guestMerged = x => !!x.mergedInto && (guestHidden(x) || !guestById(x.mergedInto));   // 대표 접수가 최근 150건 밖이라 안 보여도 합친 접수다(2026-12-26: 처리할 것이 없는데 배지가 남던 문제)
+const guestNeeds = x => !x.checked && ms(x.receivedAt) >= GUEST_CHECK_SINCE && !guestMerged(x);   // 합쳐진 접수는 건수에서 제외
+const guestOpen = () => [...new Map([...state.guestOld.values(), ...state.guest].map(x => [x.id, x])).values()].filter(guestNeeds);   // 같은 접수가 양쪽에 있으면 실시간 목록 값이 이긴다
+/* 최근 150건 밖의 확인 전 접수 (2026-12-26): 접수가 몰리면 확인을 못 한 접수가 실시간 목록에서 밀려나 배지에서도 사라지던 문제.
+   - 접수 문서에는 처음에 checked 필드가 없어서 '확인 전'만 골라 조회할 수 없다. 그래서 밀려난 구간을 한 번씩만 훑고, 확인 전인 것만 문서별로 구독한다.
+   - 어디까지 훑었는지(upTo)와 남은 접수 id 를 이 브라우저에 저장 → 다음 접속부터는 새로 밀려난 것만 읽는다(무료 요금제 읽기 한도 보호). 저장이 막힌 환경에서는 접속할 때마다 처음부터 훑는다.
+   - 점장이 확인을 해제하거나 합치기를 푼 옛 접수는 필드 값이 남으므로(checked=false, mergedInto='') 따로 구독해 잡는다.
+   - 실패하면 upTo 를 옮기지 않아 다음 접수 때 다시 시도하고, 체크인 탭에 안내를 띄운다. */
+const GOLD_KEY = 'guestOldScan';
+const gold = { upTo: 0, scanning: false, watch: new Map(), gen: 0 };
+const goldOpen = x => !x.checked && !x.mergedInto && ms(x.receivedAt) >= GUEST_CHECK_SINCE;
+function goldSave() { if (gold.upTo) try { localStorage.setItem(GOLD_KEY, JSON.stringify({ upTo: gold.upTo, ids: [...gold.watch.keys()] })); } catch { } }
+function goldRender() { renderChrome(); if (!state.guestDay) guestRender(); }
+function goldFail(e) { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestOld]', e); state.guestOldError = true; goldRender(); }
+function goldStop() { gold.gen++; gold.watch.forEach(f => f()); gold.watch.clear(); gold.upTo = 0; gold.scanning = false; state.guestOld.clear(); state.guestOldError = false; }
+function goldWatch(id) {
+  if (gold.watch.has(id)) return;
+  gold.watch.set(id, () => { });
+  const off = onSnapshot(doc(db, 'guestLogs', id), s => {
+    if (!s.exists() && s.metadata?.fromCache) return;   // 연결이 끊긴 상태의 '없음'은 믿지 않는다(진짜 미확인을 잃지 않게)
+    const x = s.exists() ? { id, ...s.data() } : null;
+    if (x && goldOpen(x)) state.guestOld.set(id, x);
+    else { state.guestOld.delete(id); gold.watch.get(id)?.(); gold.watch.delete(id); goldSave(); }   // 확인·합치기·정리된 접수는 그만 본다
+    goldRender();
+  }, e => { gold.watch.delete(id); goldFail(e); });
+  if (gold.watch.has(id)) gold.watch.set(id, off); else off();
+}
+function goldStart() {
+  goldStop();
+  try {
+    const v = JSON.parse(localStorage.getItem(GOLD_KEY) || 'null');
+    if (v && v.upTo > 0 && v.upTo <= Date.now() && Array.isArray(v.ids)) { gold.upTo = v.upTo; v.ids.filter(i => typeof i === 'string' && i && !i.includes('/')).forEach(goldWatch); }
+  } catch { }
+  const back = s => s.docs.forEach(d => { if (goldOpen({ id: d.id, ...d.data() })) goldWatch(d.id); });
+  [['checked', false], ['mergedInto', '']].forEach(([f, v]) => unsubs.push(onSnapshot(query(collection(db, 'guestLogs'), where(f, '==', v), limit(100)), back, goldFail)));
+}
+async function goldScan() {   // 실시간 목록이 갱신될 때마다 부른다. 마지막으로 훑은 시각 ~ 실시간 목록의 가장 오래된 접수까지만 읽는다
+  if (gold.scanning || state.guest.length < GUEST_LIVE_MAX) return;   // 150건이 안 되면 밀려난 접수가 없다
+  const to = ms(state.guest[state.guest.length - 1].receivedAt), from = Math.max(GUEST_CHECK_SINCE, Date.now() - GUEST_KEEP_DAYS * 86400000, gold.upTo);
+  if (!to || to <= from) return;
+  const gen = gold.gen; gold.scanning = true;
+  try {
+    const s = await getDocs(query(collection(db, 'guestLogs'), where('receivedAt', '>=', new Date(from)), where('receivedAt', '<', new Date(to + 1)), orderBy('receivedAt', 'desc')));
+    if (s.metadata?.fromCache) throw new Error('offline');   // 서버 응답이 아니면 훑은 것으로 치지 않는다
+    if (gen !== gold.gen) return;   // 그 사이 로그아웃했으면 버린다
+    s.docs.forEach(d => { if (goldOpen({ id: d.id, ...d.data() })) goldWatch(d.id); });
+    gold.upTo = to; state.guestOldError = false; goldSave(); goldRender();
+  } catch (e) { if (gen === gold.gen) goldFail(e); }
+  finally { if (gen === gold.gen) gold.scanning = false; }
+}
 /* 객실 먼저 (2026-12-07 보스 요청): 체크인 접수는 객실을 저장해야 담당자 확인을 누를 수 있다. Firestore 규칙에서도 같은 조건을 검사한다.
    - 체크아웃 접수는 게스트가 객실을 직접 적으므로 대상 아님.
    - 예외: 점장은 객실 없이도 확인할 수 있다(중복 접수 등 객실이 필요 없는 건). 화면에서 한 번 더 묻는다.
@@ -2602,14 +2652,16 @@ function renderGuest() {
   const past = {}; open.filter(x => f === 'all' || x.kind === f).forEach(x => { const d = kstYmd(ms(x.receivedAt)); if (d !== today && d !== shown) past[d] = (past[d] || 0) + 1; });
   const pastDays = Object.keys(past).sort().reverse();
   const pastHtml = pastDays.length ? `<div class="gpast" role="group" aria-label="지난 날짜 확인 전 접수"><b>지난 날짜 확인 전 ${pastDays.reduce((n, d) => n + past[d], 0)}건</b>${pastDays.map(d => `<button class="mini-btn" data-gpast="${d}">${esc(fmtD(d))} · ${past[d]}건</button>`).join('')}</div>` : '';
-  const tools = `<div class="tools">${seg}${picker}</div>${pastHtml}`;
+  const tools = `<div class="tools">${seg}${picker}</div>${pastHtml}${state.guestOldError ? '<p role="status" style="margin:0 0 10px;font-size:13px;color:var(--ink2)">오래된 접수의 확인 전 건수를 다 불러오지 못했습니다. 숫자가 실제보다 적을 수 있으니 새로고침해 주세요.</p>' : ''}`;
   const noteP = s => `<p style="margin:0 0 10px;font-size:13px;color:var(--ink2)">${s}</p>`;
+  // 접수 건수 문구(2026-12-26 보스 요청): 전체 보기는 '접수 3건(체크인 1건, 체크아웃 2건)', 체크인·체크아웃 보기는 그 종류만 센다
+  const srcN = () => { const a = src.filter(x => x.kind === 'checkin').length, b = src.length - a; return f === 'checkin' ? `체크인 접수 ${a}건` : f === 'checkout' ? `체크아웃 접수 ${b}건` : src.length ? `접수 ${src.length}건(체크인 ${a}건, 체크아웃 ${b}건)` : '접수 0건'; };
   let src, note = '', empty;
   if (day) {
     if (state.guestDayError) { p.innerHTML = tools + '<div class="empty"><b>이 날짜의 접수를 불러오지 못했습니다</b>"다시 불러오기"를 눌러 주세요. 계속되면 점장에게 알려 주세요.</div>'; return bindGuest(); }
     if (!state.guestDayRows) { p.innerHTML = tools + `<div class="empty"><b>불러오는 중입니다</b>${esc(fmtD(day))} 접수를 가져오고 있습니다.</div>`; return bindGuest(); }
     src = state.guestDayRows;
-    note = noteP(`${esc(fmtD(day))} 접수 ${src.length}건${src.length >= GUEST_DAY_MAX ? ` (최대 ${GUEST_DAY_MAX}건까지만 표시)` : ''} · 지난 날짜는 자동으로 갱신되지 않습니다.`);
+    note = noteP(`${esc(fmtD(day))} ${srcN()}${src.length >= GUEST_DAY_MAX ? ` (최대 ${GUEST_DAY_MAX}건까지만 표시)` : ''} · 지난 날짜는 자동으로 갱신되지 않습니다.`);
     empty = `<div class="empty"><b>${esc(fmtD(day))}에는 ${kindLabel}접수가 없습니다</b>다른 날짜를 고르거나 "오늘로 돌아가기"를 누르세요.</div>`;
   } else {
     if (!state.guestLoaded) { p.innerHTML = tools + '<div class="empty"><b>불러오는 중입니다</b>오늘 체크인·체크아웃 접수를 가져오고 있습니다.</div>'; return bindGuest(); }
@@ -2617,7 +2669,7 @@ function renderGuest() {
     src = state.guest.filter(x => { const t = ms(x.receivedAt); return t && kstYmd(t) === today; });
     // 실시간 목록이 150건으로 꽉 찼는데 가장 오래된 것도 오늘이면, 오늘 접수 일부가 목록 밖에 있을 수 있다
     const cut = state.guest.length >= GUEST_LIVE_MAX && kstYmd(ms(state.guest[state.guest.length - 1].receivedAt)) === today;
-    note = noteP(`오늘(${esc(fmtD(today))}) 접수 ${src.length}건 · 실시간${cut ? ` (최근 ${GUEST_LIVE_MAX}건까지만 표시)` : ''} · 다른 날짜는 캘린더에서 고르세요.`);
+    note = noteP(`오늘(${esc(fmtD(today))}) ${srcN()} · 실시간${cut ? ` (최근 ${GUEST_LIVE_MAX}건까지만 표시)` : ''} · 다른 날짜는 캘린더에서 고르세요.`);
     empty = `<div class="empty"><b>오늘은 아직 ${kindLabel}접수가 없습니다</b>게스트가 폼을 제출하면 바로 여기에 나타납니다. 지난 접수는 캘린더에서 날짜를 고르세요.</div>`;
   }
   // 2026-12-13 보스 요청: 객실키 발급을 마친 접수도 이 화면에 그대로 남는다(발급자·시각 표시). 기간별 모아 보기는 '객실키발급현황'에서.
