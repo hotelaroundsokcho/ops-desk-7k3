@@ -566,7 +566,7 @@ let loTimer = 0;
 let ho = null, hoGen = 0, hoFailed = false, hoSig = '';   // 업무인수인계 모듈 상태
 let wo = null, woGen = 0, woFailed = false, woSig = '';   // 중요업무 모듈 상태
 let tx = null, txGen = 0, txFailed = false, txSig = '';   // 전자세금계산서 모듈 상태(2026-12-04)
-let cg = null, cgGen = 0, cgFailed = false, cgSig = '';   // 19시 체크인 미접수 경고 모듈 상태(2026-12-13)
+let cg = null, cgGen = 0, cgFailed = false, cgSig = '', cgGsig = '';   // 19시 체크인 미접수 경고 모듈 상태(2026-12-13)
 I.out = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H9"/><path d="M14 8l4 4-4 4M18 12H9.5"/></svg>';
 I.ext = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>';
 
@@ -819,8 +819,8 @@ function renderTaxInv() {
 }
 
 /* ───────── 19시 체크인 미접수 경고(별도 파일 checkin-gap.js, 2026-12-13) — 불러오기·실행에 실패해도 다른 기능에는 영향이 없어야 한다 ─────────
-   오늘 체크인 예약 수와 게스트 체크인 접수 수를 채널별로 비교해 19:00~03:00 상단에 경고. 건수 계산에 이름 매칭 없음(이름 대조는 항목별 창에서만). 자세한 계산은 checkin-gap.js 머리말. */
-const CG_VER = '20270101b';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
+   2027-01-01: 예약과 접수를 한 건씩 대조해 채널 불일치·취소된 예약의 접수는 낮에도, 접수를 못 찾은 예약은 19:00~03:00 상단에 알린다. 체크인 탭에는 '예약과 대조' 버튼과 카드 표시가 붙는다. 자세한 내용은 checkin-gap.js 머리말. */
+const CG_VER = '20270101c';   // checkin-gap.js 를 바꾸면 이 값도 바꿔 브라우저가 새 파일을 받게 한다
 const cgSafe = (fn, fallback) => { try { return cg ? fn(cg) : fallback; } catch (e) { console.error('[checkin-gap]', e); return fallback; } };
 function startCheckinGap() {
   const gen = ++cgGen; cgFailed = false;
@@ -833,15 +833,17 @@ function startCheckinGap() {
     .catch(e => { console.error('[checkin-gap] load', e); if (gen !== cgGen) return; cgFailed = true; renderChrome(); });
 }
 function stopCheckinGap() {
-  cgGen++; const c = cg; cg = null; cgFailed = false; cgSig = '';
+  cgGen++; const c = cg; cg = null; cgFailed = false; cgSig = ''; cgGsig = '';
   if (c) { try { c.stop(); } catch (e) { console.error('[checkin-gap] stop', e); } }
 }
 function cgRefresh() {
   const sig = cgSafe(c => c.banners().join(''), '');
   if (sig !== cgSig) { cgSig = sig; renderChrome(); }   // 경고 내용이 바뀐 때만 상단을 다시 그림
+  const gsig = cgSafe(c => c.button() + state.guest.map(x => c.tag(x.id)).join('|'), '');
+  if (gsig !== cgGsig) { cgGsig = gsig; guestRender(); }   // 체크인 탭의 대조 숫자·카드 표시가 바뀐 때만 목록을 다시 그림
 }
 function cgBanners() {
-  if (cgFailed) return ['<div class="banner b-warn" role="alert"><div class="grow"><b>체크인 미접수 경고를 불러오지 못했습니다.</b> 새로고침해 주세요. 그동안 퇴근 전에 오늘 예약과 체크인 접수를 직접 대조해 주세요.</div></div>'];
+  if (cgFailed) return ['<div class="banner b-warn" role="alert"><div class="grow"><b>체크인 예약·접수 대조를 불러오지 못했습니다.</b> 새로고침해 주세요. 그동안 퇴근 전에 오늘 예약과 체크인 접수를 직접 대조해 주세요.</div></div>'];
   return cgSafe(c => c.banners(), []);
 }
 
@@ -2599,7 +2601,7 @@ function guestCard(x) {
     body[2] = kv(`${esc(x.guestName || '이름 없음')} 연락처`, tel);
     others.forEach(o => body.push(kv(`${esc(o.guestName || '이름 없음')} 연락처`, `<a href="tel:${esc(String(o.phone).replace(/[^0-9+]/g, ''))}">${esc(o.phone)}</a>`)));
   }
-  return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}${title}${ci && sgKids(x).length ? `<span class="tag t-change">접수 ${sgKids(x).length + 1}번</span>` : ''}<span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
+  return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}${title}${ci ? cgSafe(c => c.tag(x.id), '') : ''}${ci && sgKids(x).length ? `<span class="tag t-change">접수 ${sgKids(x).length + 1}번</span>` : ''}<span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? sgAfter(x) + mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? parkHtml(x) + keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
@@ -2652,7 +2654,7 @@ function renderGuest() {
   const past = {}; open.filter(x => f === 'all' || x.kind === f).forEach(x => { const d = kstYmd(ms(x.receivedAt)); if (d !== today && d !== shown) past[d] = (past[d] || 0) + 1; });
   const pastDays = Object.keys(past).sort().reverse();
   const pastHtml = pastDays.length ? `<div class="gpast" role="group" aria-label="지난 날짜 확인 전 접수"><b>지난 날짜 확인 전 ${pastDays.reduce((n, d) => n + past[d], 0)}건</b>${pastDays.map(d => `<button class="mini-btn" data-gpast="${d}">${esc(fmtD(d))} · ${past[d]}건</button>`).join('')}</div>` : '';
-  const tools = `<div class="tools">${seg}${picker}</div>${pastHtml}${state.guestOldError ? '<p role="status" style="margin:0 0 10px;font-size:13px;color:var(--ink2)">오래된 접수의 확인 전 건수를 다 불러오지 못했습니다. 숫자가 실제보다 적을 수 있으니 새로고침해 주세요.</p>' : ''}`;
+  const tools = `<div class="tools">${seg}${picker}${cgSafe(c => c.button(), '')}</div>${pastHtml}${state.guestOldError ? '<p role="status" style="margin:0 0 10px;font-size:13px;color:var(--ink2)">오래된 접수의 확인 전 건수를 다 불러오지 못했습니다. 숫자가 실제보다 적을 수 있으니 새로고침해 주세요.</p>' : ''}`;
   const noteP = s => `<p style="margin:0 0 10px;font-size:13px;color:var(--ink2)">${s}</p>`;
   // 접수 건수 문구(2026-12-26 보스 요청): 전체 보기는 '접수 3건(체크인 1건, 체크아웃 2건)', 체크인·체크아웃 보기는 그 종류만 센다
   const srcN = () => { const a = src.filter(x => x.kind === 'checkin').length, b = src.length - a; return f === 'checkin' ? `체크인 접수 ${a}건` : f === 'checkout' ? `체크아웃 접수 ${b}건` : src.length ? `접수 ${src.length}건(체크인 ${a}건, 체크아웃 ${b}건)` : '접수 0건'; };
