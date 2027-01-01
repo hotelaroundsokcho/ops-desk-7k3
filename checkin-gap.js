@@ -108,9 +108,9 @@ const RR_V = ['a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa', 'wae', 
 const RR_F = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l', 'l', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't'];
 const roman = s => [...s].map(c => { const n = c.charCodeAt(0) - 0xAC00; return n < 0 || n > 11171 ? '' : RR_I[Math.floor(n / 588)] + RR_V[Math.floor(n % 588 / 28)] + RR_F[n % 28]; }).join('');
 /** 사람마다 다른 로마자 표기(수 su/soo, 영 yeong/young, 현 hyeon/hyun …)를 한 모양으로 뭉갠다 */
-const loose = s => s.replace(/eo|eu|oo|ou/g, 'u').replace(/ee|ui/g, 'i').replace(/ae|ai/g, 'e').replace(/wu/g, 'u').replace(/sh/g, 's').replace(/ch/g, 'j')
+const loose = s => s.replace(/ae|ai/g, '@').replace(/eo|eu|oo|ou/g, 'u').replace(/ee|ui/g, 'i').replace(/@/g, 'e').replace(/wu/g, 'u').replace(/v/g, 'b').replace(/sh/g, 's').replace(/ch/g, 'j')
   .replace(/g/g, 'k').replace(/d/g, 't').replace(/b/g, 'p').replace(/r/g, 'l').replace(/(.)\1+/g, '$1');
-const SURNAME = { 이: 'lee yi rhee', 박: 'park pak', 최: 'choi', 정: 'jung chung', 임: 'lim im', 림: 'lim', 오: 'oh', 유: 'yoo ryu', 류: 'yoo ryu', 노: 'noh roh', 우: 'woo', 구: 'koo', 안: 'ahn', 전: 'jun chun', 고: 'koh', 손: 'sohn', 백: 'paik baik', 허: 'hur huh', 곽: 'kwak', 나: 'na ra', 지: 'jee', 엄: 'um', 여: 'yeo', 조: 'cho', 주: 'joo' };
+const SURNAME = { 이: 'lee yi rhee', 박: 'park pak', 최: 'choi', 정: 'jung chung', 임: 'lim im', 림: 'lim', 오: 'oh', 유: 'yoo you ryu', 류: 'yoo ryu', 노: 'noh roh', 우: 'woo', 구: 'koo', 안: 'ahn', 전: 'jun chun', 고: 'koh', 손: 'sohn', 백: 'paik baik beak beack back', 서: 'suh', 황: 'whang', 허: 'hur huh', 곽: 'kwak', 나: 'na ra', 지: 'jee', 엄: 'um', 여: 'yeo', 조: 'cho', 주: 'joo' };
 const isHangul = s => /^[가-힣]+$/.test(s), isLatin = s => /^[a-z]+$/.test(s);
 /** 한글 이름과 영문 이름이 같은 사람일 수 있는가(추정). 성 표기와 이름 소리가 모두 맞아야 한다. */
 export function romanAlike(a, b) {
@@ -120,6 +120,22 @@ export function romanAlike(a, b) {
   const sur = new Set([roman(ko[0]), ...(SURNAME[ko[0]] || '').split(' ')].filter(Boolean).map(loose)), given = loose(roman(ko.slice(1)));
   const fit = (s, g) => sur.has(loose(s)) && loose(g.join('')) === given;
   return fit(en[0], en.slice(1)) || fit(en[en.length - 1], en.slice(0, -1));
+}
+/** 유효한 퇴실일(수동 일정변경 반영) */
+const outDay = r => (r.manualCheckIn && r.manualCheckOut && r.manualFrom === r.checkIn) ? r.manualCheckOut : r.checkOut;
+/** 한 글자만 다른 영문 표기(YOUNGHOAN/영환, YUNKEONG/윤경)인가. 혼자서는 약한 근거라 채널·퇴실일이 같고 서로 유일할 때만 쓴다(matchAll) */
+export function romanNear(a, b) {
+  let ko = nameTokens(a).join(''), en = nameTokens(b);
+  if (!isHangul(ko)) { ko = nameTokens(b).join(''); en = nameTokens(a); }
+  if (!isHangul(ko) || ko.length < 3 || ko.length > 4 || en.length < 2 || !en.every(isLatin)) return false;
+  const given = loose(roman(ko.slice(1))), sur = [roman(ko[0]), ...(SURNAME[ko[0]] || '').split(' ')].filter(Boolean).map(loose);
+  const fit = (s, g) => sur.includes(loose(s)) && dist(loose(g.join('')), given) <= 1;
+  return fit(en[0], en.slice(1)) || fit(en[en.length - 1], en.slice(0, -1));
+}
+function dist(a, b) {   // 편집 거리
+  let p = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = q; }
+  return p[b.length];
 }
 /** 예약과 접수를 한 건씩 짝짓는다(채널 부족 여부와 무관하게 전부).
  *  rsv 에는 취소된 예약도 그대로 넣는다. 유효한 예약과 먼저 짝짓고, 남은 접수만 취소된 예약과 비교한다.
@@ -151,9 +167,10 @@ export function matchAll(rsv, gl) {
   // 취소된 예약과 이름·전화가 그대로 맞는 접수는 추정 연결보다 먼저 떼어 둔다(취소한 손님의 접수가 다른 손님의 미접수를 가리지 않게)
   const gone = [], drop = (g, i, sure) => { g.used = true; gone.push({ g: g.main, n: g.all.length, r: i.r, sure, all: g.all }); };
   for (const sameCh of [true, false]) for (const g of G) { if (g.used) continue; const i = dropped.find(i => near(i, g) === sameCh && exact(i, g)); if (i) drop(g, i, true); }
-  for (const sameCh of [true, false]) {
+  const close = (i, g) => near(i, g) && g.all.some(x => x.checkout && x.checkout === outDay(i.r) && romanNear(i.r.guestName, x.guestName));
+  for (const ok of [(i, g) => near(i, g) && alike(i, g), close, (i, g) => !near(i, g) && alike(i, g)]) {
     const open = items.filter(i => !i.how), free = G.filter(g => !g.used);   // 서로 유일한 짝일 때만 추정으로 연결
-    for (const i of open) { const hit = free.filter(g => near(i, g) === sameCh && alike(i, g)); if (hit.length === 1 && open.filter(o => near(o, hit[0]) === sameCh && alike(o, hit[0])).length === 1) pair(i, hit[0], 'maybe'); }
+    for (const i of open) { const hit = free.filter(g => ok(i, g)); if (hit.length === 1 && open.filter(o => ok(o, hit[0])).length === 1) pair(i, hit[0], 'maybe'); }
   }
   for (const g of G) { if (g.used) continue; const i = dropped.find(i => near(i, g) && alike(i, g)); if (i) drop(g, i, false); }
   for (const i of items) if (!i.how) { const g = G.find(g => g.used && (exact(i, g) || alike(i, g))); i.how = g ? 'multi' : 'none'; i.far = false; if (g) { i.g = g.main; i.n = g.all.length; } }
@@ -170,14 +187,13 @@ export function classify(rsv, gl) {
   for (const i of m.items) {
     i.hard = short.has(i.key) || (unmet(i) && lost[i.key] > (spare[i.key] || 0));
     if (i.far) out.mis.push(i);
-    else if (i.how === 'same' || (i.how === 'maybe' && !short.has(i.key))) out.ok.push(i);
+    else if (i.how === 'same' || i.how === 'maybe') out.ok.push(i);   // 추정 연결은 '맞게 접수한 예약'에 추정으로 표시만 한다(실데이터에서 거의 다 맞았고, 확인을 시키면 하루 10건 넘게 늘었다). 부족한 채널에는 짝 없는 예약이 따로 남는다
     else out.check.push(i);
   }
   const by = (a, b) => (b.hard - a.hard) || (HOW.indexOf(a.how) - HOW.indexOf(b.how));
   out.check.sort(by); out.mis.sort(by);
   return out;
 }
-const outDay = r => (r.manualCheckIn && r.manualCheckOut && r.manualFrom === r.checkIn) ? r.manualCheckOut : r.checkOut;
 /** 접수를 못 찾은 예약과 같은 손님일 수 있는 접수(참고용, 최대 2건): 짝 없는 접수 중 퇴실일이 같고 채널이 같거나 '기타'인 것. 더 많으면 도움이 안 되므로 내지 않는다. */
 export function hints(i, left) {
   if (i.how !== 'none' || !outDay(i.r)) return [];
@@ -470,14 +486,14 @@ export function start(ctx) {
     const warn = S.err.acks || S.err.items ? '<p role="status"><b>확인 기록을 불러오지 못해 지금은 남길 수 없습니다. 새로고침해 주세요.</b></p>' : !acksReady() ? '<p role="status">확인 기록을 불러오는 중입니다.</p>' : '';
     const sec = (t, n, note, items, btn = '') => (items.length ? `<div class="cg-sh"><h3>${t}<small>${n}건</small></h3>${btn}${note ? `<p>${note}</p>` : ''}</div><ul>${items.join('')}</ul>` : '');
     const fold = (k, t, note, items) => (items.length ? `<details data-fold="${k}"${S.fold.has(k) ? ' open' : ''}><summary>${t} ${items.length}건</summary>${note ? `<p>${note}</p>` : ''}<ul>${items.join('')}</ul></details>` : '');
-    const check = m.check.map(i => checkLi(i, m.left)), many = acksReady() ? bulk(m).length : 0;
+    const guess = m.ok.filter(i => i.how === 'maybe').length, check = m.check.map(i => checkLi(i, m.left)), many = acksReady() ? bulk(m).length : 0;
     const body = warn
       + (L ? sec('접수를 확인할 예약', check.length, '', check) : '')
       + sec('취소된 예약의 접수', m.gone.length, '예약은 취소됐는데 체크인 접수가 남아 있습니다.', m.gone.map(goneLi))
       + sec('채널 불일치', m.mis.length, '접수는 했지만 예약한 곳과 다른 채널을 골랐습니다.', m.mis.map(misLi), many > 1 ? `<button type="button" class="cg-all" data-cg="bulk">${many}건 모두 맞음</button>` : '')
       + (L ? '' : fold('wait', '아직 접수 전인 예약', '도착 전이면 정상입니다. 19시부터 확인할 것에 들어갑니다.', check))
       + fold('left', '예약을 못 찾은 접수', '직접 예약한 손님이거나 이름을 다르게 적은 손님일 수 있습니다. 확인은 선택입니다.', m.left.map(logLi))
-      + fold('ok', '맞게 접수한 예약', '', m.ok.map(okLi));
+      + fold('ok', '맞게 접수한 예약', guess ? `이 중 ${guess}건은 이름이 비슷해 추정으로 연결했습니다.` : '', [...m.ok].sort((a, b) => HOW.indexOf(a.how) - HOW.indexOf(b.how)).map(okLi));
     return wrap(title, lead, body || '<p>오늘 체크인 예약과 접수가 아직 없습니다.</p>');
   }
   let detSig = '';
