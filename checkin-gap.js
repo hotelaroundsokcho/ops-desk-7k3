@@ -1,6 +1,6 @@
 /* 19시 체크인 미접수 경고 모듈 (2026-12-13 보스 요청) — 통합운영콘솔 상단 경고
  * 목적: 오늘 체크인 예약 수보다 게스트 체크인 접수가 적으면, 직원이 확인하지 않고 퇴근하지 않도록 경고한다.
- * 경고 건수는 이름 매칭 없이 건수만 비교한다(아래 계산). 이름 대조는 '누구인지 보기' 창(2027-01-01)에서만 쓴다.
+ * 경고 건수는 이름 매칭 없이 건수만 비교한다(아래 계산). 이름 대조는 항목별 창(2027-01-01)에서만 쓴다.
  *
  * 계산(보스 결정 12-13: '채널별 부족분 합'):
  *   예약 = reservations 중 checkIn == 운영일, 취소(CANCELLED) 제외. 날짜 변경 메일은 수집기가 checkIn 을 새 날짜로 고쳐 둔다. 메일이 안 오는 수동 변경은 manualCheckIn(아래 effCheckIn).
@@ -11,11 +11,16 @@
  * 운영일: 한국 시간 03:00 에 바뀐다(00~03시 늦은 도착 접수도 전날 체크인으로 센다). 경고는 19:00~다음 날 03:00 에만 보인다.
  * 확인 기록: checkinGapAcks/{자동 id} 에 새 문서로만 쌓는다(수정·삭제 불가, 점장만 삭제). 규칙: docs/firestore-checkin-gap-acks-rules.txt
  *   확인하면 경고가 사라지지 않고 회색 한 줄(누가·몇 시·사유)로 남는다. 확인한 건수보다 미접수가 늘면 다시 빨간색.
- * 비상알림(2026-12-13 보스 요청): 19:00 이후 콘솔이 열려 있는 기기에서 미접수가 있고 아직 '확인했음' 기록이 없으면 화면을 덮는 창을 띄운다(소리·진동·화면이 가려져 있으면 브라우저 알림).
- *   기기별(localStorage, 운영일 단위)로 한 번 띄우고, 창을 닫으면 30분 뒤 1회만 다시 띄운다. 미접수가 늘면 즉시 다시 띄운다. 누군가 확인 기록을 남기면 모든 기기에서 닫힌다.
+ *   ↑ 이 건수 단위 기록은 2027-01-01 부터 새로 만들지 않는다(이미 있는 기록·새로고침 전 화면이 남긴 기록은 계속 인정).
+ * 항목별 확인(2027-01-01 보스 요청): 창의 항목(예약·짝 못 찾은 접수)마다 '확인했음(사유 적기)'. 기록은 checkinItemAcks/{자동 id}, 규칙 docs/firestore-checkin-item-acks-rules.txt
+ *   부족한 채널의 예약 중 같은 채널 접수가 확인되지 않은 항목(how 가 same 이 아닌 것)을 모두 확인하면 경고가 회색으로 바뀐다. 이미 '접수함'이거나 짝 없는 접수는 눌러도 되고 안 눌러도 된다.
+ *   확인 뒤 상태가 더 나빠지면(예: 연결됐던 접수가 사라짐) 그 확인은 효력을 잃고 다시 확인하게 한다. 확인 취소(삭제)는 점장만.
+ *   기록에는 고객명을 넣지 않는다(예약 접수번호 또는 접수 문서 id 만).
+ * 비상알림(2026-12-13 보스 요청): 19:00 이후 콘솔이 열려 있는 기기에서 미접수가 있고 아직 확인이 끝나지 않았으면 화면을 덮는 창을 띄운다(소리·진동·화면이 가려져 있으면 브라우저 알림).
+ *   기기별(localStorage, 운영일 단위)로 한 번 띄우고, 창을 닫으면 30분 뒤 1회만 다시 띄운다. 미접수가 늘면 즉시 다시 띄운다. 필요한 항목이 모두 확인되면 모든 기기에서 닫힌다.
  *   창은 Esc·바깥 클릭으로 닫히지 않는다(작은 '30분 뒤 다시 알림' 버튼으로만 닫힘). 잠금·백그라운드 모바일은 타이머가 멈추므로 화면을 다시 켜는 순간(visibilitychange)에 판정한다.
- * 누구인지 보기(2027-01-01 보스 요청): 부족한 채널의 예약을 한 건씩 펼쳐, 이름(또는 전화번호)이 맞는 접수가 있는지 보여 준다(matchDetail).
- *   이름 대조는 참고용이다. 경고 건수·확인 기록에는 영향을 주지 않고, 아무것도 저장하지 않는다.
+ * 항목별 창(2027-01-01 보스 요청): 부족한 채널의 예약을 한 건씩 펼쳐, 이름(또는 전화번호)이 맞는 접수가 있는지 보여 준다(matchDetail).
+ *   이름 대조는 참고용이다. 경고 건수에는 영향을 주지 않는다.
  *   예약은 영문·접수는 한글인 경우가 많아, 로마자로 바꿔 비슷하면 '추정'으로만 표시한다. 후보가 둘 이상이면 연결하지 않는다.
  * 실패 대비: 구독 오류 → '계산하지 못함' 경고로 표시(조용히 0으로 보이지 않게). 예약 수집이 멈췄으면 문구에 함께 알린다.
  * index.html 이 로그인 뒤 동적으로 불러온다. 이 파일이 없거나 오류여도 다른 기능은 그대로 동작해야 한다(import 문 없음, Firestore 함수는 주입).
@@ -28,6 +33,9 @@ export const REASON_MIN = 2, REASON_MAX = 200;
 const fDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
 const fHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', hourCycle: 'h23' });
 const fClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const fStamp = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** 연월일 시각: 2027.01.01 08:40 (한국 시간). 값이 없으면 빈 문자열 */
+export const stamp = v => { const t = msOf(v); if (!t) return ''; const p = Object.fromEntries(fStamp.formatToParts(new Date(t)).map(x => [x.type, x.value])); return `${p.year}.${p.month}.${p.day} ${p.hour}:${p.minute}`; };
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const msOf = v => !v ? 0 : typeof v.toMillis === 'function' ? v.toMillis() : v instanceof Date ? v.getTime() : typeof v === 'number' ? v : 0;
 
@@ -87,7 +95,7 @@ export function computeGap(rsv, gl) {
   const gap = rows.reduce((a, r) => a + r.short, 0);
   return { gap, rows, rTotal, gTotal, dup, other };
 }
-/* ───────── 이름 대조(누구인지 보기 창 전용, 순수 함수) ───────── */
+/* ───────── 이름 대조(항목별 창 전용, 순수 함수) ───────── */
 const NO_NAME = new Set(['없음', '미입력', '미기재']);
 const nameTokens = v => String(v || '').normalize('NFC').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean);
 /** 비교용 이름 키들. 아고다처럼 성·이름 순서가 바뀐 표기도 맞도록 돌려 붙인 것까지 만든다. */
@@ -148,7 +156,24 @@ export function matchDetail(rsv, gl) {
     left: G.filter(g => !g.used && (g.key === 'other' || short.has(g.key) || surplus.has(g.key))).map(g => g.main)
   };
 }
-/** 확인 기록에 남길 한 줄 요약: "트립닷컴 5/3, 여기어때 2/1" (예약/접수, 부족한 채널만) */
+/** 예약이 언제 들어왔는가. 콘솔에는 마지막 메일 시각(lastEventAt)과 접수일(receiptDate, 날짜만)이 있다.
+ *  신규 그대로면 마지막 메일 = 예약 메일. 그 뒤 변경됐으면 예약은 날짜까지만 알 수 있어 변경 시각을 따로 적는다. */
+export function rsvWhen(r) {
+  const at = stamp(r.lastEventAt), day = String(r.receiptDate || '').replace(/-/g, '.');
+  if (r.status === 'NEW' && at) return `예약 ${at}`;
+  return [day && `예약 ${day}`, at && `${r.status === 'CHANGED' ? '변경' : '마지막 메일'} ${at}`].filter(Boolean).join(' · ') || '예약 시각 모름';
+}
+/** 이 항목에 유효한 확인 기록(가장 최근 것). 확인 뒤 상태가 더 나빠졌으면 null */
+export function itemAck(acks, kind, id, state) {
+  const last = latestAck((acks || []).filter(a => a.kind === kind && a.item === id));
+  return last && (kind === 'log' || HOW.indexOf(state) >= HOW.indexOf(last.state)) ? last : null;
+}
+/** 경고를 끄려면 확인해야 하는 예약 항목: 부족한 채널에서 같은 채널 접수가 확인되지 않은 것 */
+export function pendingItems(m, acks) {
+  const need = m.list.flatMap(x => x.items).filter(i => i.how !== 'same');
+  return { need: need.length, left: need.filter(i => !itemAck(acks, 'rsv', i.r.id, i.how)).length };
+}
+/** 비상알림 등에 쓰는 한 줄 요약: "트립닷컴 5/3, 여기어때 2/1" (예약/접수, 부족한 채널만) */
 export const detailOf = c => c.rows.filter(r => r.short > 0).map(r => `${r.label} ${r.rsv}/${r.got}`).join(', ').slice(0, 300);
 
 /** 오늘 확인 기록 중 가장 최근 것 */
@@ -159,6 +184,12 @@ export function gapState(gap, acks) {
   const last = latestAck(acks);
   if (last && Number(last.gap) >= gap) return { kind: 'acked', ack: last };
   return { kind: 'open', prev: last };
+}
+/** 전체 상태: 건수 단위 기록(gapState)이 유효하거나, 필요한 항목이 모두 확인됐으면 acked */
+export function alertState(m, dayAcks, itemAcks) {
+  const st = gapState(m.c.gap, dayAcks); if (st.kind !== 'open') return st;
+  const p = pendingItems(m, itemAcks);
+  return p.need > 0 && p.left === 0 ? { kind: 'acked', items: p.need, ack: latestAck(itemAcks) } : { ...st, ...p };
 }
 export function validateReason(t) {
   const s = String(t || '').trim();
@@ -185,9 +216,16 @@ const recSet = (day, r) => { try { localStorage.setItem(REC_KEY(day), JSON.strin
 
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5M12 17.5v.01"/></svg>';
 const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-const QUICK = ['게스트에게 연락함, 도착 후 접수 예정', '늦은 도착 예정(예약 메모 확인)', '노쇼 예상', '채널을 잘못 고른 접수 확인함', '직접 대면 체크인 처리함'];
+const QUICK = {
+  none: ['게스트에게 연락함, 도착 후 접수 예정', '늦은 도착 예정(예약 메모 확인)', '노쇼 예상', '직접 대면 체크인 처리함', '다른 이름으로 접수한 것 확인함'],
+  multi: ['객실 여러 개 예약, 접수는 한 번만 함', '게스트에게 연락함, 도착 후 접수 예정', '중복 예약으로 확인함'],
+  maybe: ['같은 사람으로 확인함', '다른 사람으로 확인, 게스트에게 연락함'],
+  cross: ['채널을 잘못 고른 접수로 확인함', '다른 예약의 접수로 확인, 게스트에게 연락함'],
+  same: ['접수 내용 확인함'],
+  log: ['예약 확인함', '직접예약 손님으로 확인함', '다른 이름으로 예약한 손님으로 확인함']
+};
 
-const CSS = `
+const STYLE = `
 .banner.cg-mute{padding:9px 16px;font-size:13px;box-shadow:none;opacity:.9}
 .banner.cg .cg-sub{display:block;margin-top:2px;font-size:13px;opacity:.92}
 .banner.cg .cg-btns{display:flex;gap:8px;flex-wrap:wrap}
@@ -237,6 +275,14 @@ dialog.cg-det{width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 24px);
 .cg-det .cg-who b{font-size:16px}
 .cg-det .cg-st{font-weight:700;font-size:13px}
 .cg-det .cg-ln{display:block}
+.cg-det .cg-row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.cg-det .cg-row>div{min-width:0;flex:1 1 auto}
+.cg-det .cg-ok{flex:none;min-height:44px;padding:5px 14px;border-radius:14px;border:0;background:var(--sea);color:var(--on-sea);font:700 13.5px/1.3 var(--body);text-align:center}
+.cg-det .cg-ok small{display:block;font-weight:500;font-size:12px}
+.cg-det .cg-ok.opt{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.cg-det .cg-done{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--ink);display:flex;gap:10px;align-items:center;justify-content:space-between}
+.cg-det li.cg-acked{background:var(--surface2);color:var(--ink)}
+.cg-det .cg-undo{flex:none;min-height:36px;padding:0 10px;border:0;background:transparent;color:var(--ink2);font-size:13px;text-decoration:underline}
 .cg-det .cg-tel{display:inline-flex;align-items:center;min-height:36px;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 @media (max-width:560px){.cg-det .cg-act{flex-wrap:wrap}.cg-det .cg-act .cg-b{flex:1 1 auto}}
 `;
@@ -256,10 +302,10 @@ dialog.cg-det{width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 24px);
 export function start(ctx) {
   const { db, fs, toast } = ctx;
   const now = () => (ctx.now ? ctx.now() : Date.now());
-  const S = { day: '', rsv: null, gl: null, acks: [], acksLoaded: false, err: {}, busy: false, shownOpen: false, saved: false };
+  const S = { day: '', rsv: null, gl: null, acks: [], acksLoaded: false, items: [], itemsLoaded: false, err: {}, busy: false, shownOpen: false };
   let unsubs = [], dead = false;
 
-  const style = document.createElement('style'); style.id = 'cg-style'; style.textContent = CSS; document.head.appendChild(style);
+  const style = document.createElement('style'); style.id = 'cg-style'; style.textContent = STYLE; document.head.appendChild(style);
   const dlg = document.createElement('dialog'); dlg.className = 'cg-dlg'; dlg.setAttribute('aria-label', '체크인 미접수 확인'); document.body.appendChild(dlg);
 
   const emg = document.createElement('dialog'); emg.className = 'cg-emg'; emg.setAttribute('role', 'alertdialog'); emg.setAttribute('aria-labelledby', 'cg-emg-t'); document.body.appendChild(emg);
@@ -274,7 +320,7 @@ export function start(ctx) {
 
   function subscribe() {
     unsubs.splice(0).forEach(f => { try { f(); } catch (e) { console.error(e); } });
-    S.day = opDay(now()); S.rsv = null; S.rsvA = null; S.rsvB = null; S.dupDel = new Set(); S.gl = null; S.acks = []; S.acksLoaded = false; S.err = {};
+    S.day = opDay(now()); S.rsv = null; S.rsvA = null; S.rsvB = null; S.dupDel = new Set(); S.gl = null; S.acks = []; S.acksLoaded = false; S.items = []; S.itemsLoaded = false; S.err = {};
     const day = S.day;
     try {
       const comb = () => { if (S.rsvA && S.rsvB) { S.rsv = mergeRsv(S.rsvA, S.rsvB, day, S.dupDel); delete S.err.rsv; } safeRefresh(); };
@@ -290,6 +336,8 @@ export function start(ctx) {
         s => { if (day !== S.day) return; S.gl = s.docs.map(read); delete S.err.gl; safeRefresh(); }, fail('gl')));
       unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'checkinGapAcks'), fs.where('day', '==', day)),
         s => { if (day !== S.day) return; S.acks = s.docs.map(read); S.acksLoaded = true; delete S.err.acks; safeRefresh(); }, fail('acks')));
+      unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'checkinItemAcks'), fs.where('day', '==', day)),
+        s => { if (day !== S.day) return; S.items = s.docs.map(read); S.itemsLoaded = true; delete S.err.items; safeRefresh(); }, fail('items')));
     } catch (e) { fail('rsv')(e); }
   }
   subscribe();
@@ -304,43 +352,52 @@ export function start(ctx) {
   const onVis = () => { if (!document.hidden) evalEmg(); };   // 잠금·백그라운드에서 돌아온 순간 판정
   document.addEventListener('visibilitychange', onVis); window.addEventListener('pageshow', onVis);
 
-  const calc = () => (S.rsv && S.gl ? computeGap(S.rsv, S.gl) : null);
+  const match = () => (S.rsv && S.gl ? matchDetail(S.rsv, S.gl) : null);
+  const acksReady = () => S.acksLoaded && S.itemsLoaded && !S.err.acks && !S.err.items;
 
-  /* ───────── 누구인지 보기(읽기만 함) ───────── */
+  /* ───────── 항목별 창 ───────── */
   const clock = v => (msOf(v) ? fClock.format(new Date(msOf(v))) : '');
   const join = a => a.filter(Boolean).map(esc).join(' · ');
   const tel = v => { const p = String(v || '').replace(/[^0-9+]/g, ''); return p.length >= 8 ? `<a class="cg-tel" href="tel:${esc(p)}">${esc(v)}</a>` : ''; };
-  const glLine = (g, n) => join([`${clock(g.receivedAt) || '시각 모름'} 접수`, g.guestName || '이름 없음', `채널 '${g.channel || '미입력'}'`, n > 1 && `같은 손님 접수 ${n}번`, (g.rooms || []).length && `${g.rooms.join(', ')}호`]);
+  const glLine = (g, n) => join([`접수 ${stamp(g.receivedAt) || '시각 모름'}`, g.guestName || '이름 없음', `채널 '${g.channel || '미입력'}'`, n > 1 && `같은 손님 접수 ${n}번`, (g.rooms || []).length && `${g.rooms.join(', ')}호`]);
+  /** 항목 오른쪽 버튼과, 확인한 뒤 아래에 남는 기록 */
+  const okBtn = (kind, id, opt) => (acksReady() ? `<button type="button" class="cg-ok${opt ? ' opt' : ''}" data-cg="item" data-kind="${kind}" data-id="${esc(id)}">확인했음<small>사유 적기</small></button>` : '');
+  const doneLine = a => `<div class="cg-done"><span><b>${esc(a.byName || '')}</b> ${stamp(a.at)} 확인: ${esc(a.reason || '')}</span>${(ctx.me() || {}).role === 'admin' ? `<button type="button" class="cg-undo" data-cg="undo" data-id="${esc(a.id)}">확인 취소</button>` : ''}</div>`;
+  const li = (cls, name, status, lines, ack, btn) => `<li class="${cls}${ack ? ' cg-acked' : ''}"><div class="cg-row"><div><div class="cg-who"><b>${esc(name)}</b><span class="cg-st">${status}</span></div>${lines}</div>${ack ? '' : btn}</div>${ack ? doneLine(ack) : ''}</li>`;
   const ST = { none: '접수를 찾지 못함', multi: '같은 이름 접수는 있음', maybe: '접수한 것으로 추정', cross: '다른 채널로 접수함', same: '접수함' };
   const WHY = { multi: '그 접수는 이미 다른 예약과 짝지어졌습니다. 객실을 여러 개 예약한 손님인지 확인해 주세요.', maybe: '한글·영문 이름의 소리가 비슷해 연결했습니다. 같은 사람인지 확인해 주세요.' };
   function rsvLi({ r, how, g, n }) {
-    const head = `<div class="cg-who"><b>${esc(r.guestName || '(고객명 없음)')}</b><span class="cg-st">${ST[how]}</span></div>`;
-    const got = g ? `<span class="cg-ln">${glLine(g, n)}</span>` : '';
-    if (how === 'same' || how === 'cross') return `<li class="cg-${how}">${head}${got}</li>`;
-    return `<li class="cg-${how}">${head}<span class="cg-ln">${join([r.roomType, r.nights && !r.manualCheckIn && `${r.nights}박`, Number(r.rooms) > 1 && `${r.rooms}실`, r.guestsText])}</span>
-      <span class="cg-ln">${join([r.channelResNo && `채널예약번호 ${r.channelResNo}`, `접수번호 ${r.id}`])}</span>${r.request ? `<span class="cg-ln">고객요청: ${esc(r.request)}</span>` : ''}${got}${WHY[how] ? `<span class="cg-ln">${WHY[how]}</span>` : ''}${tel(r.phone)}</li>`;
+    const ack = itemAck(S.items, 'rsv', r.id, how), when = `<span class="cg-ln">${esc(rsvWhen(r))}</span>`, got = g ? `<span class="cg-ln">${glLine(g, n)}</span>` : '';
+    const more = how === 'same' || how === 'cross' ? '' : `<span class="cg-ln">${join([r.roomType, r.nights && !r.manualCheckIn && `${r.nights}박`, Number(r.rooms) > 1 && `${r.rooms}실`, r.guestsText])}</span>
+      <span class="cg-ln">${join([r.channelResNo && `채널예약번호 ${r.channelResNo}`, `접수번호 ${r.id}`])}</span>${r.request ? `<span class="cg-ln">고객요청: ${esc(r.request)}</span>` : ''}${WHY[how] ? `<span class="cg-ln">${WHY[how]}</span>` : ''}${tel(r.phone)}`;
+    return li(`cg-${how}`, r.guestName || '(고객명 없음)', ST[how], when + got + more, ack, okBtn('rsv', r.id, how === 'same'));
   }
+  const logLi = g => li('cg-log', g.guestName || '이름 없음', `채널 '${esc(g.channel || '미입력')}'`,
+    `<span class="cg-ln">${join([`접수 ${stamp(g.receivedAt) || '시각 모름'}`, g.arrivalTime && `도착 ${g.arrivalTime}`, g.totalGuests && `${g.totalGuests}명`, (g.rooms || []).length && `${g.rooms.join(', ')}호`])}</span>${tel(g.phone)}`,
+    itemAck(S.items, 'log', g.id, 'log'), okBtn('log', g.id, true));
   function detHtml() {
-    const c = calc(), foot = ack => `<div class="cg-act"><button type="button" class="cg-b ghost" data-cg="det-close">닫기</button>${ack ? '<button type="button" class="cg-b" data-cg="det-ack">확인했음 (사유 적기)</button>' : ''}</div>`;
-    const wrap = (t, p, body, ack) => `<div class="cg-dh"><h2 id="cg-det-t">${t}</h2><p style="margin:0">${p}</p></div><div class="cg-db" tabindex="0" role="region" aria-label="예약별 접수 대조">${body}</div>${foot(ack)}`;
-    if (S.err.rsv || S.err.gl) return wrap('예약과 접수를 불러오지 못했습니다', '새로고침하면 다시 시도합니다.', '', false);
-    if (!c) return wrap('불러오는 중입니다', '잠시만 기다려 주세요.', '', false);
-    if (c.gap <= 0) return wrap('지금은 미접수가 없습니다', '그사이 접수가 들어왔거나 예약이 바뀌었습니다.', '', false);
-    const m = matchDetail(S.rsv, S.gl), all = m.list.flatMap(x => x.items), none = all.filter(i => i.how === 'none').length, soft = all.filter(i => i.how === 'multi' || i.how === 'maybe').length;
+    const m = match(), c = m && m.c, foot = '<div class="cg-act"><button type="button" class="cg-b ghost" data-cg="det-close">닫기</button></div>';
+    const wrap = (t, p, body) => `<div class="cg-dh"><h2 id="cg-det-t">${t}</h2><p style="margin:0">${p}</p></div><div class="cg-db" tabindex="0" role="region" aria-label="예약별 접수 대조">${body}</div>${foot}`;
+    if (S.err.rsv || S.err.gl) return wrap('예약과 접수를 불러오지 못했습니다', '새로고침하면 다시 시도합니다.', '');
+    if (!c) return wrap('불러오는 중입니다', '잠시만 기다려 주세요.', '');
+    if (c.gap <= 0) return wrap('지금은 미접수가 없습니다', '그사이 접수가 들어왔거나 예약이 바뀌었습니다.', '');
+    const all = m.list.flatMap(x => x.items), none = all.filter(i => i.how === 'none').length, soft = all.filter(i => i.how === 'multi' || i.how === 'maybe').length;
     const title = none ? `접수를 찾지 못한 예약 ${none}건${soft ? `, 직접 확인할 예약 ${soft}건` : ''}` : soft ? `직접 확인할 예약 ${soft}건` : '이름으로는 모두 접수가 있습니다';
-    const lead = none || soft ? '이름과 전화번호로 대조한 결과입니다. 이름을 다르게 적은 손님은 접수했어도 못 찾을 수 있습니다.' : '게스트가 채널을 다르게 골라 미접수로 계산된 것으로 보입니다. 아래 내용이 맞으면 확인 기록을 남겨 주세요.';
-    const body = m.list.map(x => `<h3>${esc(x.label)}<small>예약 ${x.rsv}건 · 접수 ${x.got}건</small></h3><ul>${x.items.map(rsvLi).join('')}</ul>`).join('')
-      + (m.left.length ? `<h3>예약과 짝을 못 찾은 접수<small>위 예약 손님인지 비교해 주세요</small></h3><ul>${m.left.map(g => `<li><div class="cg-who"><b>${esc(g.guestName || '이름 없음')}</b><span>채널 '${esc(g.channel || '미입력')}'</span></div><span class="cg-ln">${join([`${clock(g.receivedAt) || '시각 모름'} 접수`, g.arrivalTime && `도착 ${g.arrivalTime}`, g.totalGuests && `${g.totalGuests}명`, (g.rooms || []).length && `${g.rooms.join(', ')}호`])}</span>${tel(g.phone)}</li>`).join('')}</ul>` : '');
-    return wrap(title, lead, body, S.acksLoaded && !S.err.acks && gapState(c.gap, S.acks).kind === 'open');
+    const lead = none || soft ? '이름과 전화번호로 대조한 결과입니다. 이름을 다르게 적은 손님은 접수했어도 못 찾을 수 있습니다.' : '게스트가 채널을 다르게 골라 미접수로 계산된 것으로 보입니다. 맞는지 보고 항목마다 확인해 주세요.';
+    const st = alertState(m, S.acks, S.items), p = pendingItems(m, S.items);
+    const prog = S.err.acks || S.err.items ? '확인 기록을 불러오지 못해 지금은 남길 수 없습니다. 새로고침해 주세요.' : !acksReady() ? '확인 기록을 불러오는 중입니다.' : st.kind === 'acked' ? '확인이 끝났습니다. 경고가 꺼졌습니다.' : `확인할 예약 ${p.need}건 중 ${p.need - p.left}건 완료. 모두 확인하면 경고가 꺼집니다.`;
+    const body = `<p role="status"><b>${prog}</b></p>` + m.list.map(x => `<h3>${esc(x.label)}<small>예약 ${x.rsv}건 · 접수 ${x.got}건</small></h3><ul>${x.items.map(rsvLi).join('')}</ul>`).join('')
+      + (m.left.length ? `<h3>예약과 짝을 못 찾은 접수<small>위 예약 손님인지 비교해 주세요</small></h3><ul>${m.left.map(logLi).join('')}</ul>` : '');
+    return wrap(title, lead, body);
   }
   let detSig = '';
   function renderDet(first) {
     if (!first && !det.open) return;
     const h = detHtml(); if (!first && h === detSig) return;
-    const top = first ? 0 : (det.querySelector('.cg-db') || {}).scrollTop || 0, foc = !first && det.contains(document.activeElement) && document.activeElement.dataset.cg;
+    const top = first ? 0 : (det.querySelector('.cg-db') || {}).scrollTop || 0, act = document.activeElement, foc = !first && det.contains(act) && act.dataset.cg && (act.dataset.id ? `[data-cg="${act.dataset.cg}"][data-id="${CSS.escape(act.dataset.id)}"]` : `[data-cg="${act.dataset.cg}"]`);
     detSig = h; det.innerHTML = h;
     const b = det.querySelector('.cg-db'); if (b) b.scrollTop = top;
-    if (foc) (det.querySelector(`[data-cg="${foc}"]`) || det.querySelector('[data-cg="det-close"]')).focus();
+    if (foc) (det.querySelector(foc) || det.querySelector('[data-cg="det-close"]')).focus();
   }
   function openDet() {
     if (!ctx.me()) return;
@@ -360,23 +417,22 @@ export function start(ctx) {
     emg.innerHTML = `<div class="cg-eh">${ICON}<h2 id="cg-emg-t">비상알림 · 체크인 미접수</h2></div>
       <div class="cg-en" data-gap="${c.gap}">${c.gap}<span style="font-size:22px;margin-left:4px">건</span></div>
       <p><b>${esc(detail)}</b>${c.other ? ` · 채널 '기타' 접수 ${c.other}건` : ''}</p>
-      <p class="cg-es">${reason === 'more' ? '미접수가 늘었습니다. ' : reason === 'again' ? '아직 확인 기록이 없습니다. ' : ''}오늘 예약과 체크인 접수를 대조해, 어떻게 처리했는지 남겨 주세요. 퇴근 전에 꼭 확인해야 합니다.</p>
-      <div class="cg-act"><button type="button" class="cg-b big" data-cg="emg-ack">확인했음 (사유 적기)</button>
-      <button type="button" class="cg-b ghost" data-cg="det">누구인지 보기</button>
+      <p class="cg-es">${reason === 'more' ? '미접수가 늘었습니다. ' : reason === 'again' ? '아직 확인 기록이 없습니다. ' : ''}항목마다 어떻게 처리했는지 남겨 주세요. 모두 확인해야 알림이 꺼집니다.</p>
+      <div class="cg-act"><button type="button" class="cg-b big" data-cg="det">항목별로 확인하기</button>
       <button type="button" class="cg-later" data-cg="emg-later">${REMIND_MIN}분 뒤 다시 알림</button></div>`;
     if (!emg.open) emg.showModal();
     const rec = recGet(day) || {};
     recSet(day, { shownAt: Date.now(), dismissedAt: 0, gap: c.gap, reshown: reason === 'again' ? true : !!rec.reshown });
     fx(c);
-    const b = emg.querySelector('[data-cg="emg-ack"]'); if (b) b.focus();
+    const b = emg.querySelector('[data-cg="det"]'); if (b) b.focus();
   }
   /** 지금 상태를 보고 비상알림을 띄우거나 닫는다(구독 변경·30초 타이머·화면 다시 보임 때 호출) */
   function evalEmg() {
     if (dead) return;
-    const u = ctx.me(); const c = calc();
+    const u = ctx.me(), m = match(), c = m && m.c;
     const ready = ctx.ready ? !!ctx.ready() : true;   // '근무 시작' 화면에서는 띄우지 않는다(시작 버튼을 가리면 소리·알림 허용을 못 받는다)
-    const inWin = !!u && ready && inWindow(now()) && !S.err.rsv && !S.err.gl && S.acksLoaded && !!c;
-    const st = inWin ? gapState(c.gap, S.acks) : { kind: 'none' };
+    const inWin = !!u && ready && inWindow(now()) && !S.err.rsv && !S.err.gl && S.acksLoaded && (S.itemsLoaded || !!S.err.items) && !!c;
+    const st = inWin ? alertState(m, S.acks, S.items) : { kind: 'none' };
     if (st.kind !== 'open') { if (emg.open) closeEmg(); return; }   // 확인됨·미접수 0·시간대 밖 → 닫힘
     if (emg.open) {   // 이미 떠 있으면, 건수가 바뀐 경우만 숫자 갱신
       const n = emg.querySelector('.cg-en'); if (n && n.dataset.gap !== String(c.gap)) openEmg(c, S.day, 'more');
@@ -391,53 +447,63 @@ export function start(ctx) {
     const day = S.day, rec = recGet(day) || {}; recSet(day, { ...rec, dismissedAt: Date.now() }); closeEmg();
   }
 
-  function openAck() {
-    const c = calc(); if (!c || c.gap <= 0 || !ctx.me()) return;
-    const gap = c.gap, detail = detailOf(c);
+  function openAck({ kind, id }) {
+    const m = match(); if (!m || !acksReady() || !ctx.me() || S.busy) return;
+    const it = kind === 'rsv' ? m.list.flatMap(x => x.items).find(i => i.r.id === id) : null, g = kind === 'log' ? m.left.find(x => x.id === id) : null;
+    if (!it && !g) return toast('그사이 목록이 바뀌었습니다. 다시 확인해 주세요.');
+    const name = (it ? it.r.guestName : g.guestName) || '이름 없음', desc = it ? `${it.r.channel || ''} 예약 · ${ST[it.how]}` : `체크인 접수 · 채널 '${g.channel || '미입력'}'`;
     dlg.innerHTML = `<form method="dialog" class="cg-form">
-      <h2>미접수 ${gap}건, 확인한 내용을 남겨 주세요</h2>
-      <p>${esc(detail)}${c.other ? ` · 채널 '기타' 접수 ${c.other}건` : ''}<br>오늘 예약 목록과 체크인 접수를 대조한 뒤, 어떻게 처리했는지 적어 주세요. 이름과 시각이 함께 남습니다.</p>
-      <div class="cg-chips" role="group" aria-label="자주 쓰는 사유">${QUICK.map(q => `<button type="button" data-cg="quick">${esc(q)}</button>`).join('')}</div>
+      <h2>${esc(name)} 님, 확인한 내용을 남겨 주세요</h2>
+      <p>${esc(desc)}<br>이름과 시각이 함께 남습니다.</p>
+      <div class="cg-chips" role="group" aria-label="자주 쓰는 사유">${(QUICK[it ? it.how : 'log'] || []).map(q => `<button type="button" data-cg="quick">${esc(q)}</button>`).join('')}</div>
       <label class="sr" for="cg-reason">확인 내용</label>
-      <textarea id="cg-reason" class="cg-in" maxlength="${REASON_MAX}" placeholder="예: 트립 예약 게스트에게 문자 보냄, 21시 도착 예정" required></textarea>
+      <textarea id="cg-reason" class="cg-in" maxlength="${REASON_MAX}" placeholder="예: 게스트에게 문자 보냄, 21시 도착 예정" required></textarea>
       <div class="cg-err" role="alert" id="cg-err"></div>
       <div class="cg-act"><button type="button" class="cg-b ghost" data-cg="cancel">취소</button><button type="submit" class="cg-b" id="cg-save">확인 기록 남기기</button></div>
     </form>`;
-    dlg.dataset.gap = String(gap); dlg.dataset.detail = detail;
+    S.target = { day: S.day, kind, item: id, state: it ? it.how : 'log' };   // 화면에서 본 상태 그대로 기록한다
     if (!dlg.open) dlg.showModal();
     dlg.querySelector('#cg-reason').focus();
   }
   async function saveAck(e) {
     e.preventDefault();
     if (S.busy) return;
-    const u = ctx.me(); if (!u) return;
+    const u = ctx.me(), t = S.target; if (!u || !t) return;
     const ta = dlg.querySelector('#cg-reason'), errEl = dlg.querySelector('#cg-err'), btn = dlg.querySelector('#cg-save');
     const reason = (ta.value || '').trim(), msg = validateReason(reason);
     if (msg) { errEl.textContent = msg; ta.focus(); return; }
-    const gap = Math.min(99, Math.max(1, parseInt(dlg.dataset.gap, 10) || 1));
+    if (t.day !== S.day) { errEl.textContent = '날짜가 바뀌어 저장하지 않았습니다. 창을 닫고 다시 확인해 주세요.'; return; }
     S.busy = true; btn.disabled = true; errEl.textContent = '';
     try {
-      await fs.addDoc(fs.collection(db, 'checkinGapAcks'), { day: S.day, gap, detail: dlg.dataset.detail || '', reason, by: u.uid, byName: u.name || '', at: fs.serverTimestamp() });
-      S.saved = true; dlg.close(); toast('확인 기록을 남겼습니다.');
+      await fs.addDoc(fs.collection(db, 'checkinItemAcks'), { ...t, reason, by: u.uid, byName: u.name || '', at: fs.serverTimestamp() });
+      if (S.target === t) dlg.close(); toast('확인 기록을 남겼습니다.');
     } catch (er) {
       console.error('[checkin-gap] save', er);
       errEl.textContent = er && er.code === 'permission-denied' ? '저장 권한이 없습니다. 새로고침 후 다시 시도해 주세요.' : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.';
     } finally { S.busy = false; if (btn) btn.disabled = false; }
   }
+  async function undoAck(id) {
+    if ((ctx.me() || {}).role !== 'admin') return toast('확인 취소는 점장만 할 수 있습니다.');
+    const a = S.items.find(x => x.id === id); if (!a || S.busy) return;
+    if (!confirm(`${a.byName || ''}님의 확인 기록을 지웁니다. 지우면 되돌릴 수 없고, 이 항목을 다시 확인해야 합니다. 계속할까요?`)) return;
+    S.busy = true;
+    try { await fs.deleteDoc(fs.doc(db, 'checkinItemAcks', id)); toast('확인을 취소했습니다.'); }
+    catch (er) { console.error('[checkin-gap] undo', er); toast('취소하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+    finally { S.busy = false; }
+  }
   const onClick = e => {
     const t = e.target.closest('[data-cg]'); if (!t) return;
     const a = t.dataset.cg;
-    if (a === 'ack') openAck();
+    if (a === 'item') openAck({ kind: t.dataset.kind, id: t.dataset.id });
+    else if (a === 'undo') undoAck(t.dataset.id);
     else if (a === 'cancel') dlg.close();
     else if (a === 'det') openDet();
     else if (a === 'det-close') det.close();
-    else if (a === 'det-ack') { openAck(); closeEmg(); det.close(); }   // 사유 창을 먼저 열어야 닫는 순간 비상알림이 다시 뜨지 않는다
-    else if (a === 'emg-ack') { closeEmg(); openAck(); }
     else if (a === 'emg-later') dismissEmg();
     else if (a === 'quick') { const ta = dlg.querySelector('#cg-reason'); if (ta) { ta.value = t.textContent; ta.focus(); } }
   };
   const onSubmit = e => { if (e.target.closest && e.target.closest('.cg-dlg')) saveAck(e); };
-  dlg.addEventListener('close', () => { if (!dead && !S.saved) { const rec = recGet(S.day); if (rec && rec.shownAt && !rec.dismissedAt) recSet(S.day, { ...rec, dismissedAt: Date.now() }); } S.saved = false; });
+  dlg.addEventListener('close', () => { S.target = null; if (!dead) evalEmg(); });
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit, true);
 
@@ -445,16 +511,16 @@ export function start(ctx) {
     /** 근무 시작 직후 등, 바로 다시 판정하고 싶을 때 */
     evaluate() { try { evalEmg(); } catch (e) { console.error('[checkin-gap] evaluate', e); } },
     /** 지금 상태(시험·미리보기용) */
-    snapshot() { return { day: S.day, inWindow: inWindow(now()), calc: calc(), acks: S.acks, err: { ...S.err } }; },
+    snapshot() { return { day: S.day, inWindow: inWindow(now()), calc: (match() || {}).c || null, acks: S.acks, items: S.items, err: { ...S.err } }; },
     /** 콘솔 상단 경고(HTML 문자열 배열) */
     banners() {
       const u = ctx.me(); if (!u || !inWindow(now())) return [];
       const go = `<button data-act="cgrsv" data-day="${esc(S.day)}">오늘 예약 보기</button>`;
       if (S.err.rsv || S.err.gl) return [`<div class="banner b-warn cg" role="alert">${ICON}<div class="grow"><b>오늘 체크인 미접수 건수를 계산하지 못했습니다.</b><span class="cg-sub">퇴근 전에 오늘 예약과 체크인 접수를 직접 대조해 주세요. 새로고침하면 다시 시도합니다.</span></div><div class="cg-btns">${go}</div></div>`];
-      const c = calc(); if (!c) return [];
-      const st = gapState(c.gap, S.acks);
+      const m = match(), c = m && m.c; if (!c) return [];
+      const st = alertState(m, S.acks, S.items);
       if (st.kind === 'none') { S.shownOpen = false; return []; }
-      const who = '<button data-cg="det">누구인지 보기</button>';
+      const who = t => `<button data-cg="det">${t}</button>`;
       const hbBad = ctx.collectorOk && !ctx.collectorOk();
       const parts = c.rows.filter(r => r.short > 0).map(r => `${esc(r.label)} 예약 <span class="cg-num">${r.rsv}</span>·접수 <span class="cg-num">${r.got}</span>`);
       const notes = [];
@@ -462,12 +528,13 @@ export function start(ctx) {
       if (hbBad) notes.push('예약 수집이 멈춰 있어 실제 미접수는 더 많을 수 있습니다.');
       if (st.kind === 'acked') {
         const a = st.ack, t = msOf(a.at);
-        return [`<div class="banner b-info cg cg-mute">${ICON_OK}<div class="grow">체크인 미접수 <b class="cg-num">${c.gap}건</b> · <b>${esc(a.byName || '')}</b> ${t ? fClock.format(new Date(t)) : ''} 확인 — ${esc(a.reason || '')}</div><div class="cg-btns">${who}${go}</div></div>`];
+        if (st.items) return [`<div class="banner b-info cg cg-mute">${ICON_OK}<div class="grow">체크인 미접수 <b class="cg-num">${c.gap}건</b> · 항목 ${st.items}건 모두 확인함 · 마지막 <b>${esc(a.byName || '')}</b> ${t ? fClock.format(new Date(t)) : ''}</div><div class="cg-btns">${who('확인 내용 보기')}${go}</div></div>`];
+        return [`<div class="banner b-info cg cg-mute">${ICON_OK}<div class="grow">체크인 미접수 <b class="cg-num">${c.gap}건</b> · <b>${esc(a.byName || '')}</b> ${t ? fClock.format(new Date(t)) : ''} 확인 — ${esc(a.reason || '')}</div><div class="cg-btns">${who('내용 보기')}${go}</div></div>`];
       }
       const fresh = !S.shownOpen; S.shownOpen = true;
       const prev = st.prev ? `<span class="cg-sub">앞서 ${esc(st.prev.byName || '')}님이 ${msOf(st.prev.at) ? fClock.format(new Date(msOf(st.prev.at))) : ''}에 ${Number(st.prev.gap) || 0}건으로 확인했지만 미접수가 늘었습니다.</span>` : '';
-      const ackBtn = S.acksLoaded && !S.err.acks ? '<button data-cg="ack">확인했음</button>' : '';
-      return [`<div class="banner b-bad cg${fresh ? ' cg-new' : ''}" role="alert">${ICON}<div class="grow"><b>오늘 체크인 미접수 <span class="cg-num">${c.gap}</span>건, 퇴근 전에 확인해 주세요.</b><span class="cg-sub">${parts.join(' · ')}${notes.length ? ' · ' + notes.join(' ') : ''}</span>${prev}</div><div class="cg-btns">${who}${go}${ackBtn}</div></div>`];
+      const done = st.need > st.left ? `<span class="cg-sub">확인할 예약 ${st.need}건 중 ${st.need - st.left}건 확인함</span>` : '';
+      return [`<div class="banner b-bad cg${fresh ? ' cg-new' : ''}" role="alert">${ICON}<div class="grow"><b>오늘 체크인 미접수 <span class="cg-num">${c.gap}</span>건, 퇴근 전에 확인해 주세요.</b><span class="cg-sub">${parts.join(' · ')}${notes.length ? ' · ' + notes.join(' ') : ''}</span>${prev}${done}</div><div class="cg-btns">${who('항목별로 확인')}${go}</div></div>`];
     },
     stop() {
       dead = true; clearInterval(timer);
