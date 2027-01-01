@@ -1,0 +1,28 @@
+// ───── 체크인 미접수 경고 '항목별 확인했음' 기록 (2027-01-01 추가) ─────
+// 게시 위치: 운영 규칙의 checkinGapAcks 블록 바로 뒤(마지막 match /{document=**} 앞). 다른 규칙은 건드리지 않는다.
+// 공통 함수 isStaff / isAdmin / myName 은 운영 규칙 앞부분에 이미 있다.
+// 문서 하나 = 항목 하나를 확인한 기록. 새로 만들기만 가능(고치기 불가), 지우기(확인 취소)는 점장만.
+// kind: rsv(예약, item = 호텔스토리 접수번호) | log(체크인 접수, item = guestLogs 문서 id). 고객명·연락처는 저장하지 않는다.
+// state: 확인할 때 화면에 보인 대조 결과. 한계: 화면이 계산해 보낸 값이라 규칙이 맞는지 검증하지 못한다.
+// day 는 확인하는 시점의 운영일(한국 시간 00:00 ~ 다음 날 06:00 사이)만 허용 → 미리 다음 날 경고를 꺼 둘 수 없다.
+match /checkinItemAcks/{id} {
+  function ciNx() { return request.resource.data; }
+  function ciDayStart() {
+    return timestamp.date(int(ciNx().day.split('-')[0]), int(ciNx().day.split('-')[1]), int(ciNx().day.split('-')[2])) - duration.value(9, 'h');
+  }
+  allow read: if isStaff();
+  allow create: if isStaff()
+    && ciNx().keys().hasOnly(['day', 'kind', 'item', 'state', 'reason', 'by', 'byName', 'at'])
+    && ciNx().keys().hasAll(['day', 'kind', 'item', 'state', 'reason', 'by', 'byName', 'at'])
+    && ciNx().day is string && ciNx().day.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+    && request.time >= ciDayStart() && request.time < ciDayStart() + duration.value(30, 'h')
+    && ((ciNx().kind == 'rsv' && ciNx().state in ['none', 'multi', 'maybe', 'cross', 'same'])
+      || (ciNx().kind == 'log' && ciNx().state == 'log'))
+    && ciNx().item is string && ciNx().item.size() >= 1 && ciNx().item.size() <= 200
+    && ciNx().reason is string && ciNx().reason.size() >= 2 && ciNx().reason.size() <= 200
+    && ciNx().by == request.auth.uid
+    && ciNx().byName == myName()
+    && ciNx().at == request.time;
+  allow update: if false;
+  allow delete: if isAdmin();
+}
