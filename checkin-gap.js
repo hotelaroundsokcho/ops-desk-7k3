@@ -1,6 +1,6 @@
 /* 19시 체크인 미접수 경고 모듈 (2026-12-13 보스 요청) — 통합운영콘솔 상단 경고
  * 목적: 오늘 체크인 예약 수보다 게스트 체크인 접수가 적으면, 직원이 확인하지 않고 퇴근하지 않도록 경고한다.
- * 이름 매칭·명단은 하지 않는다. 건수만 비교한다.
+ * 경고 건수는 이름 매칭 없이 건수만 비교한다(아래 계산). 이름 대조는 '누구인지 보기' 창(2027-01-01)에서만 쓴다.
  *
  * 계산(보스 결정 12-13: '채널별 부족분 합'):
  *   예약 = reservations 중 checkIn == 운영일, 취소(CANCELLED) 제외. 날짜 변경 메일은 수집기가 checkIn 을 새 날짜로 고쳐 둔다. 메일이 안 오는 수동 변경은 manualCheckIn(아래 effCheckIn).
@@ -14,6 +14,9 @@
  * 비상알림(2026-12-13 보스 요청): 19:00 이후 콘솔이 열려 있는 기기에서 미접수가 있고 아직 '확인했음' 기록이 없으면 화면을 덮는 창을 띄운다(소리·진동·화면이 가려져 있으면 브라우저 알림).
  *   기기별(localStorage, 운영일 단위)로 한 번 띄우고, 창을 닫으면 30분 뒤 1회만 다시 띄운다. 미접수가 늘면 즉시 다시 띄운다. 누군가 확인 기록을 남기면 모든 기기에서 닫힌다.
  *   창은 Esc·바깥 클릭으로 닫히지 않는다(작은 '30분 뒤 다시 알림' 버튼으로만 닫힘). 잠금·백그라운드 모바일은 타이머가 멈추므로 화면을 다시 켜는 순간(visibilitychange)에 판정한다.
+ * 누구인지 보기(2027-01-01 보스 요청): 부족한 채널의 예약을 한 건씩 펼쳐, 이름(또는 전화번호)이 맞는 접수가 있는지 보여 준다(matchDetail).
+ *   이름 대조는 참고용이다. 경고 건수·확인 기록에는 영향을 주지 않고, 아무것도 저장하지 않는다.
+ *   예약은 영문·접수는 한글인 경우가 많아, 로마자로 바꿔 비슷하면 '추정'으로만 표시한다. 후보가 둘 이상이면 연결하지 않는다.
  * 실패 대비: 구독 오류 → '계산하지 못함' 경고로 표시(조용히 0으로 보이지 않게). 예약 수집이 멈췄으면 문구에 함께 알린다.
  * index.html 이 로그인 뒤 동적으로 불러온다. 이 파일이 없거나 오류여도 다른 기능은 그대로 동작해야 한다(import 문 없음, Firestore 함수는 주입).
  * 클릭 속성은 data-cg 만 쓴다(index.html 의 data-act 와 분리). '오늘 예약 보기'만 index.html 의 data-act="cgrsv" 를 쓴다.
@@ -83,6 +86,67 @@ export function computeGap(rsv, gl) {
   const rows = CH.map(([k]) => k).filter(k => R[k] || G[k]).map(k => ({ key: k, label: chanLabel(k), rsv: R[k] || 0, got: G[k] || 0, short: Math.max(0, (R[k] || 0) - (G[k] || 0)) }));
   const gap = rows.reduce((a, r) => a + r.short, 0);
   return { gap, rows, rTotal, gTotal, dup, other };
+}
+/* ───────── 이름 대조(누구인지 보기 창 전용, 순수 함수) ───────── */
+const NO_NAME = new Set(['없음', '미입력', '미기재']);
+const nameTokens = v => String(v || '').normalize('NFC').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+/** 비교용 이름 키들. 아고다처럼 성·이름 순서가 바뀐 표기도 맞도록 돌려 붙인 것까지 만든다. */
+export function nameKeys(v) {
+  const t = nameTokens(v), all = t.join('');
+  if (all.length < 2 || NO_NAME.has(all)) return [];
+  return [...new Set([all, [...t.slice(-1), ...t.slice(0, -1)].join(''), [...t.slice(1), ...t.slice(0, 1)].join('')])];
+}
+const RR_I = ['g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's', 'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h'];
+const RR_V = ['a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa', 'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i'];
+const RR_F = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l', 'l', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't'];
+const roman = s => [...s].map(c => { const n = c.charCodeAt(0) - 0xAC00; return n < 0 || n > 11171 ? '' : RR_I[Math.floor(n / 588)] + RR_V[Math.floor(n % 588 / 28)] + RR_F[n % 28]; }).join('');
+/** 사람마다 다른 로마자 표기(수 su/soo, 영 yeong/young, 현 hyeon/hyun …)를 한 모양으로 뭉갠다 */
+const loose = s => s.replace(/eo|eu|oo|ou/g, 'u').replace(/ee|ui/g, 'i').replace(/ae|ai/g, 'e').replace(/wu/g, 'u').replace(/sh/g, 's').replace(/ch/g, 'j')
+  .replace(/g/g, 'k').replace(/d/g, 't').replace(/b/g, 'p').replace(/r/g, 'l').replace(/(.)\1+/g, '$1');
+const SURNAME = { 이: 'lee yi rhee', 박: 'park pak', 최: 'choi', 정: 'jung chung', 임: 'lim im', 림: 'lim', 오: 'oh', 유: 'yoo ryu', 류: 'yoo ryu', 노: 'noh roh', 우: 'woo', 구: 'koo', 안: 'ahn', 전: 'jun chun', 고: 'koh', 손: 'sohn', 백: 'paik baik', 허: 'hur huh', 곽: 'kwak', 나: 'na ra', 지: 'jee', 엄: 'um', 여: 'yeo', 조: 'cho', 주: 'joo' };
+const isHangul = s => /^[가-힣]+$/.test(s), isLatin = s => /^[a-z]+$/.test(s);
+/** 한글 이름과 영문 이름이 같은 사람일 수 있는가(추정). 성 표기와 이름 소리가 모두 맞아야 한다. */
+export function romanAlike(a, b) {
+  let ko = nameTokens(a).join(''), en = nameTokens(b);
+  if (!isHangul(ko)) { ko = nameTokens(b).join(''); en = nameTokens(a); }
+  if (!isHangul(ko) || ko.length < 2 || ko.length > 4 || en.length < 2 || !en.every(isLatin)) return false;
+  const sur = new Set([roman(ko[0]), ...(SURNAME[ko[0]] || '').split(' ')].filter(Boolean).map(loose)), given = loose(roman(ko.slice(1)));
+  const fit = (s, g) => sur.has(loose(s)) && loose(g.join('')) === given;
+  return fit(en[0], en.slice(1)) || fit(en[en.length - 1], en.slice(0, -1));
+}
+/** 부족한 채널의 예약마다 맞는 접수를 찾는다.
+ *  반환 list[]: { key, label, rsv, got, short, items:[{ r, how, g, n }] }, left: 어느 예약과도 못 맞춘 접수
+ *  how: none(못 찾음) | multi(같은 이름 접수가 있으나 이미 다른 예약과 짝지어짐) | maybe(로마자 추정) | cross(다른 채널·기타로 접수) | same(같은 채널 접수) */
+const HOW = ['none', 'multi', 'maybe', 'cross', 'same'];
+export function matchDetail(rsv, gl) {
+  const c = computeGap(rsv, gl), short = new Map(c.rows.filter(r => r.short > 0).map(r => [r.key, r]));
+  const logs = (gl || []).filter(x => x && x.kind === 'checkin').sort((a, b) => msOf(a.receivedAt) - msOf(b.receivedAt));
+  // 합쳐진 접수·같은 전화번호 접수는 한 묶음으로 본다(computeGap 이 1건으로 세는 것과 같게). 이름은 묶음 안의 것을 모두 비교한다.
+  const byId = new Map(logs.map(x => [x.id, x])), byPhone = new Map(), groups = new Map();
+  const rootOf = x => { const seen = new Set(); while (x.mergedInto && byId.has(x.mergedInto) && !seen.has(x.id)) { seen.add(x.id); x = byId.get(x.mergedInto); } return x; };
+  for (const x of logs) {
+    let root = rootOf(x); const p = digits(root.phone);
+    if (p.length >= 8) { if (byPhone.has(p)) root = byPhone.get(p); else byPhone.set(p, root); }
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(x);
+  }
+  const G = [...groups].map(([main, all]) => ({ main, all, key: chanKey(main.channel), names: new Set(all.flatMap(x => nameKeys(x.guestName))), phones: new Set(all.map(x => digits(x.phone)).filter(p => p.length >= 8)), used: false }));
+  const items = (rsv || []).filter(r => r && r.status !== 'CANCELLED').map(r => ({ r, key: chanKey(r.channel), keys: nameKeys(r.guestName), phone: digits(r.phone), how: '', g: null }));
+  const exact = (i, g) => i.keys.some(k => g.names.has(k)) || (i.phone.length >= 8 && g.phones.has(i.phone));
+  const alike = (i, g) => g.all.some(x => romanAlike(i.r.guestName, x.guestName));
+  const pair = (i, g, how) => { i.how = how; i.g = g.main; i.n = g.all.length; g.used = true; };
+  for (const sameCh of [true, false]) for (const i of items) { if (i.how) continue; const g = G.find(g => !g.used && (g.key === i.key) === sameCh && exact(i, g)); if (g) pair(i, g, sameCh ? 'same' : 'cross'); }
+  for (const sameCh of [true, false]) {
+    const open = items.filter(i => !i.how), free = G.filter(g => !g.used);   // 서로 유일한 짝일 때만 추정으로 연결
+    for (const i of open) { const hit = free.filter(g => (g.key === i.key) === sameCh && alike(i, g)); if (hit.length === 1 && open.filter(o => (hit[0].key === o.key) === sameCh && alike(o, hit[0])).length === 1) pair(i, hit[0], 'maybe'); }
+  }
+  for (const i of items) if (!i.how) { const g = G.find(g => g.used && (exact(i, g) || alike(i, g))); i.how = g ? 'multi' : 'none'; if (g) { i.g = g.main; i.n = g.all.length; } }
+  const surplus = new Set(c.rows.filter(r => r.got > r.rsv).map(r => r.key));
+  return {
+    c,
+    list: [...short.values()].map(s => ({ ...s, items: items.filter(i => i.key === s.key).sort((a, b) => HOW.indexOf(a.how) - HOW.indexOf(b.how)).map(({ r, how, g, n }) => ({ r, how, g, n })) })).sort((a, b) => HOW.indexOf((a.items[0] || {}).how) - HOW.indexOf((b.items[0] || {}).how)),   // 못 찾은 예약이 있는 채널을 위로
+    left: G.filter(g => !g.used && (g.key === 'other' || short.has(g.key) || surplus.has(g.key))).map(g => g.main)
+  };
 }
 /** 확인 기록에 남길 한 줄 요약: "트립닷컴 5/3, 여기어때 2/1" (예약/접수, 부족한 채널만) */
 export const detailOf = c => c.rows.filter(r => r.short > 0).map(r => `${r.label} ${r.rsv}/${r.got}`).join(', ').slice(0, 300);
@@ -158,6 +222,23 @@ dialog.cg-emg::backdrop{background:rgba(120,20,14,.55);backdrop-filter:blur(3px)
 .cg-emg[open]{animation:cg-pop .35s ease-out}
 @keyframes cg-pop{from{transform:scale(.96);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.cg-emg[open]{animation:none}}
+dialog.cg-det{width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:0;overflow:hidden}
+.cg-det[open]{display:flex;flex-direction:column}
+.cg-det .cg-dh{padding:22px 22px 12px}
+.cg-det .cg-db{flex:1 1 auto;min-height:0;overflow:auto;padding:0 22px 8px}
+.cg-det .cg-act{margin:0;padding:12px 22px 18px;border-top:1px solid var(--line)}
+.cg-det h3{font:600 15px/1.4 var(--body);margin:14px 0 8px}
+.cg-det h3 small{font-weight:400;color:var(--ink2);font-size:13px;margin-left:6px}
+.cg-det ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cg-det li{border-radius:14px;background:var(--surface2);padding:11px 14px;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.cg-det li.cg-none{background:var(--rust-t);color:var(--rust-ink)}
+.cg-det li.cg-multi,.cg-det li.cg-maybe{background:var(--amber-t);color:var(--amber-ink)}
+.cg-det .cg-who{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between}
+.cg-det .cg-who b{font-size:16px}
+.cg-det .cg-st{font-weight:700;font-size:13px}
+.cg-det .cg-ln{display:block}
+.cg-det .cg-tel{display:inline-flex;align-items:center;min-height:36px;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+@media (max-width:560px){.cg-det .cg-act{flex-wrap:wrap}.cg-det .cg-act .cg-b{flex:1 1 auto}}
 `;
 
 /**
@@ -184,7 +265,10 @@ export function start(ctx) {
   const emg = document.createElement('dialog'); emg.className = 'cg-emg'; emg.setAttribute('role', 'alertdialog'); emg.setAttribute('aria-labelledby', 'cg-emg-t'); document.body.appendChild(emg);
   emg.addEventListener('cancel', e => e.preventDefault());   // Esc 로 닫지 않는다
 
-  const safeRefresh = () => { if (dead) return; try { ctx.refresh(); } catch (e) { console.error('[checkin-gap] refresh', e); } try { evalEmg(); } catch (e) { console.error('[checkin-gap] emergency', e); } };
+  const det = document.createElement('dialog'); det.className = 'cg-dlg cg-det'; det.setAttribute('aria-labelledby', 'cg-det-t'); document.body.appendChild(det);
+  det.addEventListener('close', () => { if (!dead) evalEmg(); });   // 보는 동안 미뤄 둔 비상알림을 이때 판정
+
+  const safeRefresh = () => { if (dead) return; try { renderDet(); } catch (e) { console.error('[checkin-gap] detail', e); } try { ctx.refresh(); } catch (e) { console.error('[checkin-gap] refresh', e); } try { evalEmg(); } catch (e) { console.error('[checkin-gap] emergency', e); } };
   const fail = key => e => { console.error('[checkin-gap]', key, e); S.err[key] = true; safeRefresh(); };
   const read = d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id });
 
@@ -222,6 +306,48 @@ export function start(ctx) {
 
   const calc = () => (S.rsv && S.gl ? computeGap(S.rsv, S.gl) : null);
 
+  /* ───────── 누구인지 보기(읽기만 함) ───────── */
+  const clock = v => (msOf(v) ? fClock.format(new Date(msOf(v))) : '');
+  const join = a => a.filter(Boolean).map(esc).join(' · ');
+  const tel = v => { const p = String(v || '').replace(/[^0-9+]/g, ''); return p.length >= 8 ? `<a class="cg-tel" href="tel:${esc(p)}">${esc(v)}</a>` : ''; };
+  const glLine = (g, n) => join([`${clock(g.receivedAt) || '시각 모름'} 접수`, g.guestName || '이름 없음', `채널 '${g.channel || '미입력'}'`, n > 1 && `같은 손님 접수 ${n}번`, (g.rooms || []).length && `${g.rooms.join(', ')}호`]);
+  const ST = { none: '접수를 찾지 못함', multi: '같은 이름 접수는 있음', maybe: '접수한 것으로 추정', cross: '다른 채널로 접수함', same: '접수함' };
+  const WHY = { multi: '그 접수는 이미 다른 예약과 짝지어졌습니다. 객실을 여러 개 예약한 손님인지 확인해 주세요.', maybe: '한글·영문 이름의 소리가 비슷해 연결했습니다. 같은 사람인지 확인해 주세요.' };
+  function rsvLi({ r, how, g, n }) {
+    const head = `<div class="cg-who"><b>${esc(r.guestName || '(고객명 없음)')}</b><span class="cg-st">${ST[how]}</span></div>`;
+    const got = g ? `<span class="cg-ln">${glLine(g, n)}</span>` : '';
+    if (how === 'same' || how === 'cross') return `<li class="cg-${how}">${head}${got}</li>`;
+    return `<li class="cg-${how}">${head}<span class="cg-ln">${join([r.roomType, r.nights && !r.manualCheckIn && `${r.nights}박`, Number(r.rooms) > 1 && `${r.rooms}실`, r.guestsText])}</span>
+      <span class="cg-ln">${join([r.channelResNo && `채널예약번호 ${r.channelResNo}`, `접수번호 ${r.id}`])}</span>${r.request ? `<span class="cg-ln">고객요청: ${esc(r.request)}</span>` : ''}${got}${WHY[how] ? `<span class="cg-ln">${WHY[how]}</span>` : ''}${tel(r.phone)}</li>`;
+  }
+  function detHtml() {
+    const c = calc(), foot = ack => `<div class="cg-act"><button type="button" class="cg-b ghost" data-cg="det-close">닫기</button>${ack ? '<button type="button" class="cg-b" data-cg="det-ack">확인했음 (사유 적기)</button>' : ''}</div>`;
+    const wrap = (t, p, body, ack) => `<div class="cg-dh"><h2 id="cg-det-t">${t}</h2><p style="margin:0">${p}</p></div><div class="cg-db" tabindex="0" role="region" aria-label="예약별 접수 대조">${body}</div>${foot(ack)}`;
+    if (S.err.rsv || S.err.gl) return wrap('예약과 접수를 불러오지 못했습니다', '새로고침하면 다시 시도합니다.', '', false);
+    if (!c) return wrap('불러오는 중입니다', '잠시만 기다려 주세요.', '', false);
+    if (c.gap <= 0) return wrap('지금은 미접수가 없습니다', '그사이 접수가 들어왔거나 예약이 바뀌었습니다.', '', false);
+    const m = matchDetail(S.rsv, S.gl), all = m.list.flatMap(x => x.items), none = all.filter(i => i.how === 'none').length, soft = all.filter(i => i.how === 'multi' || i.how === 'maybe').length;
+    const title = none ? `접수를 찾지 못한 예약 ${none}건${soft ? `, 직접 확인할 예약 ${soft}건` : ''}` : soft ? `직접 확인할 예약 ${soft}건` : '이름으로는 모두 접수가 있습니다';
+    const lead = none || soft ? '이름과 전화번호로 대조한 결과입니다. 이름을 다르게 적은 손님은 접수했어도 못 찾을 수 있습니다.' : '게스트가 채널을 다르게 골라 미접수로 계산된 것으로 보입니다. 아래 내용이 맞으면 확인 기록을 남겨 주세요.';
+    const body = m.list.map(x => `<h3>${esc(x.label)}<small>예약 ${x.rsv}건 · 접수 ${x.got}건</small></h3><ul>${x.items.map(rsvLi).join('')}</ul>`).join('')
+      + (m.left.length ? `<h3>예약과 짝을 못 찾은 접수<small>위 예약 손님인지 비교해 주세요</small></h3><ul>${m.left.map(g => `<li><div class="cg-who"><b>${esc(g.guestName || '이름 없음')}</b><span>채널 '${esc(g.channel || '미입력')}'</span></div><span class="cg-ln">${join([`${clock(g.receivedAt) || '시각 모름'} 접수`, g.arrivalTime && `도착 ${g.arrivalTime}`, g.totalGuests && `${g.totalGuests}명`, (g.rooms || []).length && `${g.rooms.join(', ')}호`])}</span>${tel(g.phone)}</li>`).join('')}</ul>` : '');
+    return wrap(title, lead, body, S.acksLoaded && !S.err.acks && gapState(c.gap, S.acks).kind === 'open');
+  }
+  let detSig = '';
+  function renderDet(first) {
+    if (!first && !det.open) return;
+    const h = detHtml(); if (!first && h === detSig) return;
+    const top = first ? 0 : (det.querySelector('.cg-db') || {}).scrollTop || 0, foc = !first && det.contains(document.activeElement) && document.activeElement.dataset.cg;
+    detSig = h; det.innerHTML = h;
+    const b = det.querySelector('.cg-db'); if (b) b.scrollTop = top;
+    if (foc) (det.querySelector(`[data-cg="${foc}"]`) || det.querySelector('[data-cg="det-close"]')).focus();
+  }
+  function openDet() {
+    if (!ctx.me()) return;
+    renderDet(true); if (!det.open) det.showModal();
+    det.querySelector('[data-cg="det-close"]').focus();
+  }
+
   /* ───────── 비상알림 ───────── */
   function fx(c) {
     try { ctx.fx && ctx.fx(); } catch (e) { console.error('[checkin-gap] fx', e); }
@@ -236,6 +362,7 @@ export function start(ctx) {
       <p><b>${esc(detail)}</b>${c.other ? ` · 채널 '기타' 접수 ${c.other}건` : ''}</p>
       <p class="cg-es">${reason === 'more' ? '미접수가 늘었습니다. ' : reason === 'again' ? '아직 확인 기록이 없습니다. ' : ''}오늘 예약과 체크인 접수를 대조해, 어떻게 처리했는지 남겨 주세요. 퇴근 전에 꼭 확인해야 합니다.</p>
       <div class="cg-act"><button type="button" class="cg-b big" data-cg="emg-ack">확인했음 (사유 적기)</button>
+      <button type="button" class="cg-b ghost" data-cg="det">누구인지 보기</button>
       <button type="button" class="cg-later" data-cg="emg-later">${REMIND_MIN}분 뒤 다시 알림</button></div>`;
     if (!emg.open) emg.showModal();
     const rec = recGet(day) || {};
@@ -255,7 +382,7 @@ export function start(ctx) {
       const n = emg.querySelector('.cg-en'); if (n && n.dataset.gap !== String(c.gap)) openEmg(c, S.day, 'more');
       return;
     }
-    if (dlg.open) return;   // 사유 입력 중에는 방해하지 않는다
+    if (dlg.open || det.open) return;   // 사유 입력 중이거나 상세를 보는 중에는 방해하지 않는다
     const rec = recGet(S.day);
     const d = decideEmergency({ inWin, stateKind: st.kind, gap: c.gap, rec, now: now() });
     if (d === 'show') openEmg(c, S.day, !rec || !rec.shownAt ? 'first' : c.gap > (rec.gap || 0) ? 'more' : 'again');
@@ -302,6 +429,9 @@ export function start(ctx) {
     const a = t.dataset.cg;
     if (a === 'ack') openAck();
     else if (a === 'cancel') dlg.close();
+    else if (a === 'det') openDet();
+    else if (a === 'det-close') det.close();
+    else if (a === 'det-ack') { openAck(); closeEmg(); det.close(); }   // 사유 창을 먼저 열어야 닫는 순간 비상알림이 다시 뜨지 않는다
     else if (a === 'emg-ack') { closeEmg(); openAck(); }
     else if (a === 'emg-later') dismissEmg();
     else if (a === 'quick') { const ta = dlg.querySelector('#cg-reason'); if (ta) { ta.value = t.textContent; ta.focus(); } }
@@ -324,6 +454,7 @@ export function start(ctx) {
       const c = calc(); if (!c) return [];
       const st = gapState(c.gap, S.acks);
       if (st.kind === 'none') { S.shownOpen = false; return []; }
+      const who = '<button data-cg="det">누구인지 보기</button>';
       const hbBad = ctx.collectorOk && !ctx.collectorOk();
       const parts = c.rows.filter(r => r.short > 0).map(r => `${esc(r.label)} 예약 <span class="cg-num">${r.rsv}</span>·접수 <span class="cg-num">${r.got}</span>`);
       const notes = [];
@@ -331,12 +462,12 @@ export function start(ctx) {
       if (hbBad) notes.push('예약 수집이 멈춰 있어 실제 미접수는 더 많을 수 있습니다.');
       if (st.kind === 'acked') {
         const a = st.ack, t = msOf(a.at);
-        return [`<div class="banner b-info cg cg-mute">${ICON_OK}<div class="grow">체크인 미접수 <b class="cg-num">${c.gap}건</b> · <b>${esc(a.byName || '')}</b> ${t ? fClock.format(new Date(t)) : ''} 확인 — ${esc(a.reason || '')}</div><div class="cg-btns">${go}</div></div>`];
+        return [`<div class="banner b-info cg cg-mute">${ICON_OK}<div class="grow">체크인 미접수 <b class="cg-num">${c.gap}건</b> · <b>${esc(a.byName || '')}</b> ${t ? fClock.format(new Date(t)) : ''} 확인 — ${esc(a.reason || '')}</div><div class="cg-btns">${who}${go}</div></div>`];
       }
       const fresh = !S.shownOpen; S.shownOpen = true;
       const prev = st.prev ? `<span class="cg-sub">앞서 ${esc(st.prev.byName || '')}님이 ${msOf(st.prev.at) ? fClock.format(new Date(msOf(st.prev.at))) : ''}에 ${Number(st.prev.gap) || 0}건으로 확인했지만 미접수가 늘었습니다.</span>` : '';
       const ackBtn = S.acksLoaded && !S.err.acks ? '<button data-cg="ack">확인했음</button>' : '';
-      return [`<div class="banner b-bad cg${fresh ? ' cg-new' : ''}" role="alert">${ICON}<div class="grow"><b>오늘 체크인 미접수 <span class="cg-num">${c.gap}</span>건, 퇴근 전에 확인해 주세요.</b><span class="cg-sub">${parts.join(' · ')}${notes.length ? ' · ' + notes.join(' ') : ''}</span>${prev}</div><div class="cg-btns">${go}${ackBtn}</div></div>`];
+      return [`<div class="banner b-bad cg${fresh ? ' cg-new' : ''}" role="alert">${ICON}<div class="grow"><b>오늘 체크인 미접수 <span class="cg-num">${c.gap}</span>건, 퇴근 전에 확인해 주세요.</b><span class="cg-sub">${parts.join(' · ')}${notes.length ? ' · ' + notes.join(' ') : ''}</span>${prev}</div><div class="cg-btns">${who}${go}${ackBtn}</div></div>`];
     },
     stop() {
       dead = true; clearInterval(timer);
@@ -344,6 +475,7 @@ export function start(ctx) {
       document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit, true);
       document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pageshow', onVis);
       if (emg.open) emg.close(); emg.remove();
+      if (det.open) det.close(); det.remove();
       if (dlg.open) dlg.close(); dlg.remove(); style.remove();
     }
   };
