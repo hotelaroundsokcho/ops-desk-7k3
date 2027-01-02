@@ -2214,7 +2214,7 @@ const goldOpen = x => !x.checked && !x.mergedInto && ms(x.receivedAt) >= GUEST_C
 function goldSave() { if (gold.upTo) try { localStorage.setItem(GOLD_KEY, JSON.stringify({ upTo: gold.upTo, ids: [...gold.watch.keys()] })); } catch { } }
 function goldRender() { renderChrome(); if (!state.guestDay) guestRender(); }
 function goldFail(e) { if (e.code === 'permission-denied' && !state.staff) return; console.error('[guestOld]', e); state.guestOldError = true; goldRender(); }
-function goldStop() { gold.gen++; gold.watch.forEach(f => f()); gold.watch.clear(); gold.upTo = 0; gold.scanning = false; state.guestOld.clear(); state.guestOldError = false; }
+function goldStop() { gold.gen++; gold.watch.forEach(f => f()); gold.watch.clear(); gold.upTo = 0; gold.scanning = false; state.guestOld.clear(); state.guestOldError = false; mgStop(); }
 function goldWatch(id) {
   if (gold.watch.has(id)) return;
   gold.watch.set(id, () => { });
@@ -2301,10 +2301,11 @@ function parseRooms(txt) {
 }
 const sameRooms = (a, b) => (a || []).join(',') === (b || []).join(',');
 function roomClashes(x, rooms) {   // 숙박 기간이 겹치는 다른 체크인 접수에 같은 객실이 있는지
+  x = latest(x);   // 합친 접수는 최근 접수의 체크아웃으로 비교한다
   const a1 = x.checkin || kstYmd(ms(x.receivedAt)), a2 = x.checkout || ymdAdd(a1, 1), seen = new Set(), out = [];
   [...state.guest, ...(state.guestDayRows || [])].forEach(o => {
     if (o.id === x.id || o.kind !== 'checkin' || seen.has(o.id) || !(o.rooms || []).length || o.mergedInto === x.id) return;   // 합친 접수끼리는 겹침이 아님
-    seen.add(o.id);
+    seen.add(o.id); o = latest(o);
     const b1 = o.checkin || kstYmd(ms(o.receivedAt)), b2 = o.checkout || ymdAdd(b1, 1);
     if (!(a1 < b2 && b1 < a2)) return;
     const hit = rooms.filter(r => o.rooms.includes(r));
@@ -2397,7 +2398,23 @@ function guestHidden(x) {   // 대표 접수가 목록에 있을 때만 숨긴�
   const p = guestById(x.mergedInto);
   return !!p && !p.mergedInto;
 }
-const mergedKids = x => guestAll().filter(o => o.mergedInto === x.id && o.id !== x.id);
+/* 합친 접수 따로 불러오기 (2027-01-02): 지난 날짜·객실키발급현황에서는 나중에 온 접수가 목록 밖에 있을 수 있다.
+   그러면 대표 카드가 옛 차량번호로 돌아가므로, 합쳐진 접수만 모아 한 번 읽어 둔다(5분 동안 다시 읽지 않음). 실시간 목록 값이 항상 이긴다. */
+const MERGED_MAX = 500, MERGED_TTL = 5 * 60000;
+const mg = { rows: [], at: 0, error: false, gen: 0 };
+function mgStop() { mg.gen++; mg.rows = []; mg.at = 0; mg.error = false; }
+async function loadMerged() {
+  if (mg.at && Date.now() - mg.at < MERGED_TTL) return;
+  const gen = mg.gen;
+  try {
+    const s = await getDocs(query(collection(db, 'guestLogs'), where('mergedInto', '>', ''), limit(MERGED_MAX)));
+    if (gen !== mg.gen) return;   // 그 사이 로그아웃했거나 합치기가 바뀌었으면 버린다
+    mg.rows = s.docs.map(d => ({ id: d.id, ...d.data() })); mg.at = Date.now(); mg.error = false;
+  } catch (e) { if (gen !== mg.gen) return; console.error('[guestMerged]', e); mg.error = true; }   // 실패해도 목록은 보여 주고 안내만 띄운다
+}
+const mgNote = () => mg.error ? '<p role="status" style="margin:0 0 10px;font-size:13px;color:var(--ink2)">합친 접수를 다 불러오지 못했습니다. 차량번호 등이 최신 접수와 다를 수 있으니 "다시 불러오기"를 눌러 주세요.</p>' : '';
+const guestPool = () => [...new Map([...mg.rows, ...guestAll()].map(o => [o.id, o])).values()];
+const mergedKids = x => guestPool().filter(o => o.mergedInto === x.id && o.id !== x.id);
 const carKey = v => { const k = String(v || '').replace(/[\s-]/g, ''); return (k.match(/\d/g) || []).length >= 4 ? k : ''; };   // '없음' 같은 값끼리 묶이지 않게
 /* 2026-12-12 보스 요청: 체크인일이 같은 접수끼리 차량번호·전화번호·예약자명 중 하나라도 같으면 "같은 예약인가요?"를 띄운다(체크아웃일 무관).
    - 전화번호는 뒤 8자리, 이름은 공백 제거 후 2자 이상만 비교한다(빈 값·'없음'끼리 묶이지 않게).
@@ -2424,8 +2441,10 @@ function mergePair(x) {   // x(늦은 접수)에 띄울 후보. 대표(keep)와 
   const o = best.c, fields = best.f;
   const xr = x.rooms || [], or = o.rooms || [];
   const xk = mergedKids(x).length, ok = mergedKids(o).length;
-  let keep = o, hide = x;   // 기본: 먼저 온 접수가 대표
-  if ((xr.length && !or.length) || (xk && !ok)) { keep = x; hide = o; }   // 객실이 있거나 이미 대표인 쪽을 남긴다
+  let keep = o, hide = x;   // 객실·확인·키·주차 체크가 시작된 접수가 대표
+  const begun = g => !!(g.keyIssued || g.checked || (g.rooms || []).length || mergedKids(g).length || g.carReg || g.lotGuide);
+  if (!begun(o)) { keep = x; hide = o; }   // 먼저 온 접수에 아직 처리한 것이 없으면 최근 접수가 대표(2027-01-02 보스 결정)
+  else if ((xr.length && !or.length) || (xk && !ok)) { keep = x; hide = o; }   // 객실이 있거나 이미 대표인 쪽을 남긴다
   let block = '';
   if (xr.length && or.length && !sameRooms([...xr].sort(), [...or].sort())) block = `객실이 서로 달라요(${xr.join(', ')} / ${or.join(', ')}). 객실 2개 예약이면 "별도 예약"을 눌러 주세요. 같은 예약이면 한쪽 객실을 먼저 정리해 주세요.`;
   else if (mergedKids(hide).length || ((hide.rooms || []).length && !(keep.rooms || []).length)) block = '이미 합친 기록이 얽혀 있어 합칠 수 없어요. 점장에게 합치기 해제를 요청해 주세요.';
@@ -2435,8 +2454,11 @@ function mergePair(x) {   // x(늦은 접수)에 띄울 후보. 대표(keep)와 
    - 체크인일·전화번호·이름이 모두 같은 접수만 묶는다. 하나라도 다르면 아래 "같은 예약인가요?"(예약자·투숙자 선택)를 그대로 쓴다.
    - 자동으로 합치지 않는다: 객실을 2개 예약한 손님도 똑같은 접수를 두 번 보내므로 직원이 눌러야 한다.
    - 기록 방식은 기존 합치기와 같다(숨는 접수마다 mergedInto·mergeLog). 여러 건을 묶음 쓰기로 저장해 전부 되거나 전부 안 된다. 규칙 변경 없음.
-   - 대표는 객실키 발급 → 이미 대표 → 객실 입력 → 담당자 확인 → 주차 체크가 된 접수 순으로, 모두 같으면 먼저 온 접수.
-   - 나중 접수에서 바뀐 내용은 정리 전(확인창)과 정리 후(대표 카드)에 모두 보여 준다. 시트 줄은 건드리지 않는다. */
+   - 대표는 객실키 발급 → 이미 대표 → 객실 입력 → 담당자 확인 → 주차 체크가 된 접수 순으로, 모두 같으면 최근 접수(2027-01-02).
+   - 2027-01-02 보스 결정: 접수가 두 번 오는 것은 대개 차량번호 추가·수정이므로, 합친 카드는 가장 최근 접수의 내용으로 보여 준다(latest).
+     원본 문서는 고치지 않고 화면에서만 바꾼다 → '다시 나누기'를 하면 각자의 내용으로 돌아간다. 이전에 합친 카드에도 그대로 적용된다.
+     최근 접수에서 비어 있는 칸만 그 전 값을 쓴다. 손님이 고른 '없음'(차량 없음)은 빈칸이 아니라 답이므로 그대로 따른다.
+   - 바뀐 내용은 정리 전(확인창)과 정리 후(대표 카드)에 '이전 → 최근'으로 보여 준다. 시트 줄은 건드리지 않는다. */
 const SG_MAX = 10, sgManual = new Set();   // sgManual: '한 건씩 보기'를 고른 손님(이 기기에서 새로고침 전까지)
 const plain = v => String(v ?? '').replace(/\s/g, '');
 const SG_FIELDS = [['carNumber', '차량번호', v => { const k = plain(v).replace(/-/g, ''); return k === '없음' ? '' : k; }], ['checkout', '체크아웃', plain], ['arrivalTime', '도착', plain], ['totalGuests', '인원', plain], ['channel', '채널', plain]];
@@ -2452,7 +2474,7 @@ function sgPlan(x) {   // 한 번에 정리할 수 있는 묶음. 조건이 안 
   const all = guestAll().filter(o => !o.mergedInto && sgKey(o) === k).sort(byReceived);
   if (all.length < 2) return null;
   const rank = o => [o.keyIssued, mergedKids(o).length, (o.rooms || []).length, o.checked, o.carReg || o.lotGuide].reduce((n, v) => n * 2 + (v ? 1 : 0), 0);
-  const keep = [...all].sort((a, b) => rank(b) - rank(a) || byReceived(a, b))[0];
+  const keep = [...all].sort((a, b) => rank(b) - rank(a) || byReceived(b, a))[0];
   const hides = all.filter(o => o.id !== keep.id && !(o.notSame || []).includes(keep.id) && !(keep.notSame || []).includes(o.id));
   if (!hides.length || hides.length >= SG_MAX || (x.id !== keep.id && !hides.some(o => o.id === x.id))) return null;
   const kr = [...(keep.rooms || [])].sort();
@@ -2462,22 +2484,36 @@ function sgPlan(x) {   // 한 번에 정리할 수 있는 묶음. 조건이 안 
 }
 const sgVal = (f, v) => plain(v) ? String(v).trim() + (f === 'totalGuests' ? '명' : '') : '없음';
 function sgDiffs(list) {   // 접수 순서대로 값이 바뀐 항목. 예: 차량번호 12가3456 → 34나5678
-  return SG_FIELDS.map(([f, label, norm]) => ({ label, seq: list.filter((o, i) => !i || norm(o[f]) !== norm(list[i - 1][f])).map(o => sgVal(f, o[f])) })).filter(d => d.seq.length > 1);
+  return SG_FIELDS.map(([f, label, norm]) => {
+    const L = list.filter(o => plain(o[f]));   // 비어 있는 칸은 바뀐 것으로 치지 않는다(카드에도 그 전 값을 쓴다)
+    return { label, seq: L.filter((o, i) => !i || norm(o[f]) !== norm(L[i - 1][f])).map(o => sgVal(f, o[f])) };
+  }).filter(d => d.seq.length > 1);
 }
 function sgAsk(x, p) {
   if (p.anchor.id !== x.id) return `<p class="gsame">같은 손님이 여러 번 보낸 접수예요. ${fmtT(ms(p.anchor.receivedAt))} 접수 카드에서 한 번에 정리할 수 있어요.</p>`;
   const busy = p.hides.some(o => state.busy.has('m:' + o.id)) ? ' busy' : '', diffs = sgDiffs(p.full), id = esc(x.id), pair = p.list.length === 2;
   return `<div class="gmerge" role="group" aria-label="같은 손님 접수 정리"><p><b>같은 손님이 ${p.full.length}번 보냈어요</b> · ${p.full.map(o => fmtT(ms(o.receivedAt))).join(', ')}</p>
-    ${diffs.length ? `<p>보낸 내용이 서로 달라요.</p><ul>${diffs.map(d => `<li>${d.label} <b>${d.seq.map(esc).join(' → ')}</b></li>`).join('')}</ul>` : '<p>차량번호·체크아웃·도착·인원·채널이 모두 같아요.</p>'}
+    ${diffs.length ? `<p>보낸 내용이 서로 달라요. 정리하면 최근 접수 내용으로 보여요.</p><ul>${diffs.map(d => `<li>${d.label} <b>${d.seq.map(esc).join(' → ')}</b></li>`).join('')}</ul>` : '<p>차량번호·체크아웃·도착·인원·채널이 모두 같아요.</p>'}
     <div class="rrow"><button class="mini-btn sgo${busy}" data-sgjoin="${id}" data-ids="${esc(p.list.map(o => o.id).join(' '))}">한 건으로 정리</button>${pair
       ? `<button class="mini-btn${busy}" data-msep="${id}" data-other="${esc(p.list.find(o => o.id !== x.id).id)}">객실 2개 예약(따로 두기)</button>`
       : `<button class="mini-btn${busy}" data-sgman="${esc(p.key)}">한 건씩 보기</button>`}</div></div>`;
 }
-function sgAfter(x) {   // 정리한 뒤 대표 카드: 마지막 접수의 내용이 카드와 다르면 계속 알려 준다
-  const kids = sgKids(x); if (!kids.length) return '';
-  const last = [x, ...kids].sort(byReceived).pop(); if (last.id === x.id) return '';
-  const d = SG_FIELDS.filter(([f, , norm]) => norm(last[f]) !== norm(x[f]));
-  return d.length ? `<p class="gsame warn">마지막 접수(${fmtT(ms(last.receivedAt))})에서 달라진 내용이 있어요. 손님에게 확인해 주세요. ${d.map(([f, label]) => `${label} <b>${esc(sgVal(f, last[f]))}</b>`).join(' · ')}</p>` : '';
+function latest(x) {   // 합친 카드에 보일 내용: 항목마다 가장 최근 접수의 값. 객실·확인·키·주차 기록은 대표 접수 것 그대로다
+  const kids = x.kind === 'checkin' && !x.mergedInto ? mergedKids(x) : []; if (!kids.length) return x;
+  const list = [x, ...kids].sort(byReceived).reverse(), v = { ...x };
+  SG_FIELDS.forEach(([f]) => {
+    const o = list.find(g => plain(g[f])); if (!o) return;
+    v[f] = o[f];
+    if (f === 'checkout') v.nights = o.nights;
+    if (f === 'carNumber') v.carFrom = o.id === x.id ? '' : o.id;   // 차량번호를 가져온 접수(주차 체크를 저장할 때 규칙이 대조한다)
+  });
+  return v;
+}
+function sgAfter(x) {   // 합친 뒤 대표 카드: 접수마다 달랐던 항목을 '이전 → 최근'으로 남긴다
+  const kids = mergedKids(x); if (!kids.length) return '';
+  const list = [x, ...kids].sort(byReceived), d = sgDiffs(list); if (!d.length) return '';
+  const out = d.some(e => e.label === '체크아웃');
+  return `<p class="gsame${out ? ' warn' : ''}">최근 접수(${fmtT(ms(list[list.length - 1].receivedAt))}) 기준이에요. ${d.map(e => `${e.label} ${e.seq.slice(0, -1).map(esc).join(' → ')} → <b>${esc(e.seq[e.seq.length - 1])}</b>`).join(' · ')}${out ? '. 체크아웃이 바뀌었으니 예약 내역과 맞는지 확인해 주세요.' : ''}</p>`;
 }
 async function joinSame(id, ids) {
   const x = guestById(id), u = state.staff; if (!x || !u) return;
@@ -2486,7 +2522,7 @@ async function joinSame(id, ids) {
   const keys = p.hides.map(o => 'm:' + o.id); if (keys.some(k => state.busy.has(k))) return;
   const diffs = sgDiffs(p.full);
   // 내용이 같아도 객실 2개 예약일 수 있어 항상 한 번 묻는다(2026-12-25 보스 결정)
-  const head = diffs.length ? `보낸 내용이 서로 다릅니다.\n${diffs.map(d => `${d.label}: ${d.seq.join(' → ')}`).join('\n')}\n\n` : '';
+  const head = diffs.length ? `보낸 내용이 서로 다릅니다.\n${diffs.map(d => `${d.label}: ${d.seq.join(' → ')}`).join('\n')}\n정리하면 가장 최근 접수 내용으로 보입니다.\n\n` : '';
   if (!confirm(`${head}객실 2개를 예약한 손님은 아닌가요?\n\n객실이 1개면 '확인'을 눌러 ${p.full.length}건을 한 건으로 정리합니다.\n2개면 '취소'를 누르세요.`)) return;
   const rows = p.hides.map(o => {
     const log0 = o.mergeLog || [];
@@ -2496,7 +2532,7 @@ async function joinSame(id, ids) {
   try {
     const b = writeBatch(db);
     rows.forEach(r => b.update(doc(db, 'guestLogs', r.o.id), r.data));
-    await b.commit();
+    await b.commit(); mgStop();
     rows.forEach(r => (state.guestDayRows || []).filter(o => o.id === r.o.id).forEach(o => Object.assign(o, r.data, { mergedAt: new Date() })));
     toast(`접수 ${p.full.length}건을 한 건으로 정리했어요.`);
   } catch (e) {
@@ -2529,7 +2565,7 @@ function mergedBlock(x) {
   const logs = [x, ...kids].flatMap(o => (o.mergeLog || []).map(e => ({ ...e, owner: o }))).sort((a, b) => ms(a.at) - ms(b.at));
   const orig = o => [o.guestName || '이름 없음', `${fmtT(ms(o.receivedAt))} 접수`, o.phone, o.carNumber, o.checkout && `체크아웃 ${o.checkout}`, o.arrivalTime && `도착 ${o.arrivalTime}`, o.totalGuests && `${o.totalGuests}명`, `객실 ${(o.rooms || []).join(', ') || '없음'}`, o.checked ? `확인 ${o.checkedByName || ''} ${fmtT(ms(o.checkedAt))}` : '확인 전'].filter(Boolean).map(esc).join(' · ');
   return `<details class="gmerged"><summary>${kids.length ? `합치기 전 기록 ${kids.length + 1}건` : `예약 묶음 이력 ${logs.length}건`}</summary>
-    ${kids.length ? `<ul>${[x, ...kids].map(o => `<li>${orig(o)}</li>`).join('')}</ul>` : ''}
+    ${kids.length ? `<ul>${[x, ...kids].sort(byReceived).map(o => `<li>${orig(o)}</li>`).join('')}</ul>` : ''}
     ${logs.length ? `<ul>${logs.map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(label[e.action] || e.action)} (${esc(e.owner.guestName || '')} ↔ ${esc(guestById(e.other)?.guestName || '다른 접수')})</li>`).join('')}</ul>` : ''}
     ${adm ? kids.map(k => `<button class="mini-btn${state.busy.has('m:' + k.id) ? ' busy' : ''}" data-mundo="${esc(k.id)}">${esc(k.guestName || '접수')} 접수 다시 나누기</button>`).join(' ') : (kids.length ? '<p>다시 나누기는 점장만 할 수 있어요.</p>' : '')}</details>`;
 }
@@ -2539,7 +2575,7 @@ async function writeMerge(target, data, entry, okMsg) {
   const full = { ...data, mergeLog: [...(log0.length >= MERGE_LOG_MAX ? log0.slice(1) : log0), entry] };
   state.busy.add(key); guestRender();
   try {
-    await updateDoc(doc(db, 'guestLogs', target.id), full);
+    await updateDoc(doc(db, 'guestLogs', target.id), full); mgStop();
     (state.guestDayRows || []).filter(o => o.id === target.id).forEach(o => Object.assign(o, full, full.mergedAt ? { mergedAt: new Date() } : {}));
     toast(okMsg);
   } catch (e) {
@@ -2553,7 +2589,9 @@ function joinGuests(id, otherId, bookerId) {
   const m = mergePair(x);
   if (!m || m.other.id !== otherId || m.block) { toast('접수 내용이 바뀌었어요. 다시 확인해 주세요.'); return guestRender(); }
   const booker = bookerId === x.id ? x : m.other, stayer = booker.id === x.id ? m.other : x;
-  if (!confirm(`두 접수를 한 예약으로 합칠까요?\n\n${nameKey(booker.guestName) && nameKey(booker.guestName) === nameKey(stayer.guestName) ? `손님: ${booker.guestName}` : `예약자: ${booker.guestName || '이름 없음'}\n투숙자: ${stayer.guestName || '이름 없음'}`}\n\n객실을 2개 예약한 일행이면 취소를 누르세요.`)) return;
+  const diffs = sgDiffs([...new Map([x, m.other, ...mergedKids(m.keep)].map(o => [o.id, o])).values()].sort(byReceived));
+  const head = diffs.length ? `\n\n보낸 내용이 서로 다릅니다.\n${diffs.map(d => `${d.label}: ${d.seq.join(' → ')}`).join('\n')}\n합치면 가장 최근 접수 내용으로 보입니다.` : '';
+  if (!confirm(`두 접수를 한 예약으로 합칠까요?\n\n${nameKey(booker.guestName) && nameKey(booker.guestName) === nameKey(stayer.guestName) ? `손님: ${booker.guestName}` : `예약자: ${booker.guestName || '이름 없음'}\n투숙자: ${stayer.guestName || '이름 없음'}`}${head}\n\n객실을 2개 예약한 일행이면 취소를 누르세요.`)) return;
   return writeMerge(m.hide, { mergedInto: m.keep.id, mergedBooker: booker.id, mergedBy: u.uid, mergedByName: u.name || '', mergedAt: serverTimestamp() }, mergeEntry('merge', m.keep.id), '한 예약으로 합쳤어요.');
 }
 function separateGuests(id, otherId) {
@@ -2562,7 +2600,7 @@ function separateGuests(id, otherId) {
   return writeMerge(x, { notSame: [...list, otherId] }, mergeEntry('separate', otherId), '별도 예약으로 표시했어요.');
 }
 function unmergeGuest(id) {
-  const x = guestById(id), u = state.staff; if (!x || !u || !x.mergedInto) return;
+  const x = guestPool().find(o => o.id === id), u = state.staff; if (!x || !u || !x.mergedInto) return;
   if (u.role !== 'admin') return toast('다시 나누기는 점장만 할 수 있습니다.');
   if (!confirm('두 접수를 다시 나눌까요?')) return;
   return writeMerge(x, { mergedInto: '', mergedBooker: '', mergedBy: u.uid, mergedByName: u.name || '', mergedAt: serverTimestamp() }, mergeEntry('unmerge', x.mergedInto), '다시 나눴어요.');
@@ -2580,13 +2618,13 @@ function guestFire(fresh) {
   } catch (e) { console.error('[guestAlert]', e); }   // 알림이 실패해도 목록 표시는 계속
 }
 function guestCard(x) {
-  const ci = x.kind === 'checkin', t = ms(x.receivedAt);
+  const ci = x.kind === 'checkin', t = ms(x.receivedAt), v = latest(x);   // v: 합친 카드는 최근 접수 내용
   const tag = ci ? '<span class="tag t-new">체크인</span>' : '<span class="tag t-change">체크아웃</span>';
   const rt = ci && x.receptionType && x.receptionType !== '당일' ? `<span class="tag t-cancel">${esc(x.receptionType)}</span>` : '';
   const kv = (k, v) => v ? `<span><b style="color:var(--ink2);font-weight:500">${k}</b> ${v}</span>` : '';
   const tel = x.phone ? `<a href="tel:${esc(String(x.phone).replace(/[^0-9+]/g, ''))}">${esc(x.phone)}</a>` : '';
   const body = ci
-    ? [kv('일정', `${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}`), kv('차량', carNumHtml(x)), kv('연락처', tel), kv('채널', esc(x.channel)), kv('도착', esc(x.arrivalTime)), kv('인원', x.totalGuests ? `${esc(x.totalGuests)}명` : '')]
+    ? [kv('일정', `${esc(fmtD(v.checkin))} → ${esc(fmtD(v.checkout))}${v.nights ? ` · ${esc(v.nights)}박` : ''}`), kv('차량', carNumHtml(v)), kv('연락처', tel), kv('채널', esc(v.channel)), kv('도착', esc(v.arrivalTime)), kv('인원', v.totalGuests ? `${esc(v.totalGuests)}명` : '')]
     : [kv('객실', esc(x.roomNumber)), kv('상태', esc(x.roomStatus)), kv('문제', x.issueDetail && x.issueDetail !== '없음' ? esc(x.issueDetail) : ''), kv('흡연', esc(x.smokingCheck)), kv('평점', esc(x.rating))];
   const note = !ci && x.reviewText ? `<p style="margin:8px 0 0;font-size:13.5px;white-space:pre-wrap;word-break:break-word">${esc(x.reviewText)}</p>` : '';
   const done = !!x.checked, isAdm = state.staff?.role === 'admin', noRoom = guestNeedsRoom(x), busy = state.busy.has('g:' + x.id);
@@ -2602,7 +2640,7 @@ function guestCard(x) {
     others.forEach(o => body.push(kv(`${esc(o.guestName || '이름 없음')} 연락처`, `<a href="tel:${esc(String(o.phone).replace(/[^0-9+]/g, ''))}">${esc(o.phone)}</a>`)));
   }
   return `<article class="card gcard${guestNeeds(x) ? ' need' : ''}" style="margin:0"><div class="l1" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tag}${rt}${title}${ci ? cgSafe(c => c.tag(x.id), '') : ''}${ci && sgKids(x).length ? `<span class="tag t-change">접수 ${sgKids(x).length + 1}번</span>` : ''}<span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${t ? fmtT(t) : ''}</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? sgAfter(x) + mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? parkHtml(x) + keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px">${body.filter(Boolean).join('')}</div>${note}${ci ? sgAfter(x) + mergeAsk(x) + roomBlock(x) : ''}${chk}${ci ? parkHtml(v) + keyChkHtml(x) : ''}${ci ? mergedBlock(x) : ''}</article>`;
 }
 /* 날짜 보기 (2026-12-01 추가, 2026-12-02 변경): 접수일(receivedAt, KST) 기준.
    - 기본은 '오늘'(한국 시간). 오늘 접수는 실시간 목록(최근 150건)에서 오늘 것만 골라 보여 주므로 새 접수가 바로 뜬다.
@@ -2631,7 +2669,7 @@ async function loadGuestDay(day) {
   state.guestDay = day; state.guestDayRows = null; state.guestDayError = false; renderGuest();
   try {
     const from = new Date(day + 'T00:00:00+09:00'), to = new Date(ymdAdd(day, 1) + 'T00:00:00+09:00');
-    const s = await getDocs(query(collection(db, 'guestLogs'), where('receivedAt', '>=', from), where('receivedAt', '<', to), orderBy('receivedAt', 'desc'), limit(GUEST_DAY_MAX)));
+    const [s] = await Promise.all([getDocs(query(collection(db, 'guestLogs'), where('receivedAt', '>=', from), where('receivedAt', '<', to), orderBy('receivedAt', 'desc'), limit(GUEST_DAY_MAX))), loadMerged()]);
     if (seq !== state.guestDaySeq) return;   // 그 사이 다른 날짜를 골랐으면 버린다
     state.guestDayRows = s.docs.map(d => ({ id: d.id, ...d.data() }));
   } catch (e) {
@@ -2663,7 +2701,7 @@ function renderGuest() {
     if (state.guestDayError) { p.innerHTML = tools + '<div class="empty"><b>이 날짜의 접수를 불러오지 못했습니다</b>"다시 불러오기"를 눌러 주세요. 계속되면 점장에게 알려 주세요.</div>'; return bindGuest(); }
     if (!state.guestDayRows) { p.innerHTML = tools + `<div class="empty"><b>불러오는 중입니다</b>${esc(fmtD(day))} 접수를 가져오고 있습니다.</div>`; return bindGuest(); }
     src = state.guestDayRows;
-    note = noteP(`${esc(fmtD(day))} ${srcN()}${src.length >= GUEST_DAY_MAX ? ` (최대 ${GUEST_DAY_MAX}건까지만 표시)` : ''} · 지난 날짜는 자동으로 갱신되지 않습니다.`);
+    note = noteP(`${esc(fmtD(day))} ${srcN()}${src.length >= GUEST_DAY_MAX ? ` (최대 ${GUEST_DAY_MAX}건까지만 표시)` : ''} · 지난 날짜는 자동으로 갱신되지 않습니다.`) + mgNote();
     empty = `<div class="empty"><b>${esc(fmtD(day))}에는 ${kindLabel}접수가 없습니다</b>다른 날짜를 고르거나 "오늘로 돌아가기"를 누르세요.</div>`;
   } else {
     if (!state.guestLoaded) { p.innerHTML = tools + '<div class="empty"><b>불러오는 중입니다</b>오늘 체크인·체크아웃 접수를 가져오고 있습니다.</div>'; return bindGuest(); }
@@ -2709,7 +2747,7 @@ function bindGuest() {
   p.querySelectorAll('[data-gday]').forEach(b => { b.onclick = () => {
     const a = b.dataset.gday;
     if (a === 'today') { guestShowToday(); markGuestSeen(); renderChrome(); renderGuest(); }
-    else if (a === 'reload' && state.guestDay) loadGuestDay(state.guestDay);
+    else if (a === 'reload' && state.guestDay) { mgStop(); loadGuestDay(state.guestDay); }
   }; });
 }
 /* ───────── 차량번호 복사·주차 체크 2칸 (2026-12-16 보스 요청, 2026-12-25 둘로 나눔) ─────────
@@ -2719,6 +2757,8 @@ function bindGuest() {
      두 칸은 서로 독립이다(둘 다 체크 가능). 규칙은 객실키 발급과 같다(보스 결정 12/16): 담당자 확인이 끝난 체크인 접수에만, 차량번호(숫자 4자 이상)가 있을 때만 보인다.
      체크는 직원 누구나 본인 명의·서버 시각. 취소는 체크한 본인 또는 점장만. 체크·취소마다 carLog / lotLog 에 1건(최근 30건, 규칙으로 강제).
      체크 순간의 차량번호를 carRegNumber / lotGuideNumber 에 복사해 둔다(규칙이 원본 carNumber 와 같은지 검사).
+     합친 카드에서 최근 접수의 차량번호를 쓰면 그 접수 id 를 carRegFrom / lotGuideFrom 에 함께 적고, 규칙이 그 접수의 차량번호와 대조한다(2027-01-02).
+     체크한 뒤 차량번호가 바뀐 접수가 합쳐지면 '이전 번호로 등록돼 있다'고 알린다. 자동으로 풀지는 않는다.
    - 객실키와 달리 객실 수정·확인 해제·합치기는 막지 않는다(주차는 객실과 무관). */
 const CAR_LOG_MAX = 30;
 const carHas = x => !!carKey(x.carNumber);
@@ -2726,9 +2766,9 @@ const carText = x => String(x.carNumber || '').trim();
 // f: 문서 필드 이름, act: 이력에 남기는 체크 동작 이름(Firestore 규칙과 같아야 한다)
 const PARK = {
   car: { title: '지하주차장 등록', hint: '지하주차장에 등록했으면 눌러 주세요', act: 'reg',
-    f: { on: 'carReg', by: 'carRegBy', byName: 'carRegByName', at: 'carRegAt', num: 'carRegNumber', cBy: 'carCancelBy', cByName: 'carCancelByName', cAt: 'carCancelAt', log: 'carLog' } },
+    f: { on: 'carReg', by: 'carRegBy', byName: 'carRegByName', at: 'carRegAt', num: 'carRegNumber', from: 'carRegFrom', cBy: 'carCancelBy', cByName: 'carCancelByName', cAt: 'carCancelAt', log: 'carLog' } },
   lot: { title: '공용주차장 안내', hint: '공용주차장을 안내했으면 눌러 주세요', act: 'guide',
-    f: { on: 'lotGuide', by: 'lotGuideBy', byName: 'lotGuideByName', at: 'lotGuideAt', num: 'lotGuideNumber', cBy: 'lotCancelBy', cByName: 'lotCancelByName', cAt: 'lotCancelAt', log: 'lotLog' } }
+    f: { on: 'lotGuide', by: 'lotGuideBy', byName: 'lotGuideByName', at: 'lotGuideAt', num: 'lotGuideNumber', from: 'lotGuideFrom', cBy: 'lotCancelBy', cByName: 'lotCancelByName', cAt: 'lotCancelAt', log: 'lotLog' } }
 };
 const parkReady = (x, k) => x.kind === 'checkin' && carHas(x) && !!x.checked && !x[PARK[k].f.on] && !x.mergedInto;
 const parkCanUndo = (x, k) => !!x[PARK[k].f.on] && !!state.staff && (state.staff.role === 'admin' || x[PARK[k].f.by] === state.staff.uid);   // 체크한 본인 또는 점장
@@ -2761,6 +2801,10 @@ function parkHist(x, k) {
   const lab = { [P.act]: P.title, cancel: P.title + ' 취소' };
   return `<details class="khist"><summary>${P.title} 이력 ${log.length}건</summary><ul>${[...log].reverse().map(e => `<li>${fmtT(ms(e.at))} · ${esc(e.name || '')} · ${esc(lab[e.action] || e.action)}${e.car ? ` (${esc(e.car)})` : ''}</li>`).join('')}</ul></details>`;
 }
+function parkStale(x, k) {   // 체크할 때의 차량번호와 지금 카드의 차량번호가 다르다
+  const P = PARK[k], was = String(x[P.f.num] || '').trim(); if (!x[P.f.on] || !was || plain(was).replace(/-/g, '') === plain(x.carNumber).replace(/-/g, '')) return '';
+  return `<p class="gsame warn">${P.title}은 이전 번호 <b>${esc(was)}</b>로 체크돼 있어요. 최근 접수는 <b>${esc(carText(x) || '없음')}</b>이에요. ${carHas(x) ? '새 번호로 처리한 뒤 체크를 취소하고 다시 눌러 주세요.' : '손님에게 확인하고 필요 없으면 체크를 취소해 주세요.'}</p>`;
+}
 function parkBtn(x, k) {
   const P = PARK[k], done = !!x[P.f.on];
   if (!done && (!carHas(x) || x.mergedInto)) return '';   // 차량 없는 예약·합쳐진 접수는 체크 칸을 숨긴다
@@ -2773,12 +2817,13 @@ function parkBtn(x, k) {
 }
 function parkHtml(x) {
   const btns = parkBtn(x, 'car') + parkBtn(x, 'lot');
-  return (btns ? `<div class="gpark">${btns}</div>` : '') + parkHist(x, 'car') + parkHist(x, 'lot');   // 체크 칸이 없어도 이력이 있으면 이력은 보인다
+  return (btns ? `<div class="gpark">${btns}</div>` : '') + parkStale(x, 'car') + parkStale(x, 'lot') + parkHist(x, 'car') + parkHist(x, 'lot');   // 체크 칸이 없어도 이력이 있으면 이력은 보인다
 }
 async function togglePark(id, k) {
   const P = PARK[k]; if (!P) return;
   const bk = k + ':' + id; if (state.busy.has(bk)) return;
-  const r = [...state.guest, ...(state.guestDayRows || [])].find(x => x.id === id); if (!r) return;
+  const r0 = [...state.guest, ...(state.guestDayRows || [])].find(x => x.id === id); if (!r0) return;
+  const r = latest(r0);   // 합친 카드는 최근 접수의 차량번호로 체크한다
   const u = state.staff; if (!u) return;
   const f = P.f, want = !r[f.on];
   const car = want ? carText(r) : (r[f.num] || '');
@@ -2795,6 +2840,8 @@ async function togglePark(id, k) {
   const log = [...(log0.length >= CAR_LOG_MAX ? log0.slice(1) : log0), entry];
   const data = want ? { [f.on]: true, [f.by]: u.uid, [f.byName]: u.name || '', [f.at]: serverTimestamp(), [f.num]: car, [f.log]: log }
     : { [f.on]: false, [f.by]: null, [f.byName]: null, [f.at]: null, [f.num]: null, [f.cBy]: u.uid, [f.cByName]: u.name || '', [f.cAt]: serverTimestamp(), [f.log]: log };
+  const src = want && r.carFrom && carText(r) !== carText(r0) ? r.carFrom : null;
+  if (src || r0[f.from]) data[f.from] = src;   // 대표 접수 자신의 번호면 적지 않는다
   state.busy.add(bk); guestRender();
   try {
     await updateDoc(doc(db, 'guestLogs', id), data);
@@ -2895,7 +2942,7 @@ async function loadKey() {
     const q = k.basis === 'checkIn'
       ? query(col, where('checkin', '>=', r.from), where('checkin', '<', r.to), orderBy('checkin', 'desc'), limit(KEY_MAX + 1))
       : query(col, where('keyIssuedAt', '>=', new Date(r.from + 'T00:00:00+09:00')), where('keyIssuedAt', '<', new Date(r.to + 'T00:00:00+09:00')), orderBy('keyIssuedAt', 'desc'), limit(KEY_MAX + 1));
-    const snap = await getDocs(q);
+    const [snap] = await Promise.all([getDocs(q), loadMerged()]);
     if (seq !== k.seq) return;   // 그 사이 다른 기간을 골랐으면 버린다
     k.cut = snap.docs.length > KEY_MAX;
     k.rows = snap.docs.slice(0, KEY_MAX).map(d => ({ id: d.id, ...d.data() }));
@@ -2931,11 +2978,11 @@ function keyPhones(x, mn) {
 }
 function keyCard(x) {
   const rooms = (x.keyRooms && x.keyRooms.length ? x.keyRooms : x.rooms) || [], t = ms(x.keyIssuedAt) || Date.now();
-  const mn = mergeNames(x);
+  const mn = mergeNames(x), v = latest(x);   // v: 합친 접수는 최근 접수 내용
   const who = mn ? `예약 ${esc(mn.booker.guestName || '이름 없음')} · 투숙 ${mn.stayers.map(o => esc(o.guestName || '이름 없음')).join(', ')}` : esc(x.guestName || '이름 없음');
   const busy = state.busy.has('k:' + x.id) ? ' busy' : '';
   return `<article class="card gcard" style="margin:0"><div class="l1" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><span class="kroom">${rooms.length ? rooms.map(r => esc(r) + '호').join(' · ') : '객실 없음'}</span><span style="font-size:14.5px">${who}</span><span class="age" style="margin-left:auto;color:var(--ink2);font-size:13px">${esc(x.keyIssuedByName || '')} · ${fmtT(t)} 발급</span></div>
-    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(x.checkin))} → ${esc(fmtD(x.checkout))}${x.nights ? ` · ${esc(x.nights)}박` : ''}</span>${x.carNumber ? `<span>차량 ${esc(x.carNumber)}</span>` : ''}${x.arrivalTime ? `<span>도착 ${esc(x.arrivalTime)}</span>` : ''}${keyPhones(x, mn)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:13.5px;color:var(--ink2)"><span>${esc(fmtD(v.checkin))} → ${esc(fmtD(v.checkout))}${v.nights ? ` · ${esc(v.nights)}박` : ''}</span>${v.carNumber ? `<span>차량 ${esc(v.carNumber)}</span>` : ''}${v.arrivalTime ? `<span>도착 ${esc(v.arrivalTime)}</span>` : ''}${keyPhones(x, mn)}</div>
     <div class="rrow" style="margin-top:8px">${keyCanUndo(x) ? `<button class="mini-btn${busy}" data-kundo="${esc(x.id)}">발급 취소</button>` : '<small style="color:var(--ink2)">발급 취소는 발급한 직원이나 점장만 할 수 있어요</small>'}</div>${keyHist(x)}</article>`;
 }
 function keyToolsHtml() {
@@ -2970,7 +3017,7 @@ function renderKey() {
   const waitNote = wait ? noteP(`발급 대기 ${wait}건이 있습니다. 담당자 확인을 마친 접수는 <button class="mini-btn" data-act="tab" data-tab="guest">체크인/체크아웃</button> 화면에서 "객실키 발급"을 체크하세요.`) : '';
   const cut = k.cut ? noteP(`최대 ${KEY_MAX}건까지만 불러왔습니다. 기간을 좁혀 주세요.`) : '';
   const keep = noteP(`접수 기록은 ${GUEST_KEEP_DAYS}일까지만 보관되므로 그 이전 기간은 비어 있을 수 있습니다.`);
-  p.innerHTML = `${tools}${sum}${waitNote}${cut}${rows.length ? `<div class="list">${list}</div>` : `<div class="empty"><b>이 기간에는 발급 기록이 없습니다</b>체크인 화면에서 담당자 확인 후 "객실키 발급"을 체크하면 여기에 쌓입니다.</div>`}${keep}`;
+  p.innerHTML = `${tools}${sum}${mgNote()}${waitNote}${cut}${rows.length ? `<div class="list">${list}</div>` : `<div class="empty"><b>이 기간에는 발급 기록이 없습니다</b>체크인 화면에서 담당자 확인 후 "객실키 발급"을 체크하면 여기에 쌓입니다.</div>`}${keep}`;
   bindKey();
 }
 function bindKey() {
@@ -2980,7 +3027,7 @@ function bindKey() {
     if (a === 'basis' || a === 'unit') { k[a] = v; renderKey(); }
     else if (a === 'step') keyStep(+v);
     else if (a === 'today') { k.day = kstYmd(); renderKey(); }
-    else if (a === 'reload') { k.key = ''; renderKey(); }
+    else if (a === 'reload') { mgStop(); k.key = ''; renderKey(); }
   }; });
   p.querySelectorAll('[data-kundo]').forEach(b => { b.onclick = () => toggleKey(b.dataset.kundo); });
   const di = $('#kt-d', p), ys = $('#kt-y', p), ms_ = $('#kt-m', p);
