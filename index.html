@@ -241,7 +241,7 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .chk[aria-checked=true]{background:var(--glass-t);box-shadow:none}
 .chk[aria-checked=true] .box{background:var(--glass);border-color:var(--glass)} .chk[aria-checked=true] .box svg{opacity:1}
 .chk[aria-checked=true] b{color:var(--glass-ink)}
-.chk[aria-disabled=true]{cursor:default}
+.chk[aria-disabled=true]{cursor:default}.groom .mini-btn[aria-disabled=true]{opacity:.6;cursor:default}
 .gcard .chk.noroom{opacity:.62}
 /* 객실키 발급 버튼: 발급 대기·발급 완료 모두 바나나색(2026-12-13, 감색에서 변경). 글자 대비 AA(밝은 8.1:1 / 어두운 10.3:1), 테두리 3:1 이상, 체크 표시는 진한 색(흰 체크는 노랑 위에서 안 보임) */
 .gcard .chk.key.ready,.gcard .chk.key[aria-checked=true]{background:var(--key-t);box-shadow:inset 0 0 0 1.5px var(--key-line)}
@@ -2291,7 +2291,7 @@ async function toggleGuestCheck(id) {
    - 기능 도입 전 접수는 시트 줄을 찾을 열쇠(AD열 콘솔키)가 없어 시트에 직접 적어야 한다. */
 const ROOMS = '304 307 313 319 409 416 505 514 517 608 609 711 717 718 803 814 816 912 1014 1019 1020 1105 1108 1109 1114 1215 1304 1306 1312 1413 1414 1418 1502 1521 1620 1701 1707 1721 1801 1810 1811 1825 1909 1916 1927 2005 2011'.split(' ');
 const ROOM_SET = new Set(ROOMS), ROOM_MAX = 10, ROOM_LOG_MAX = 30, ROOM_LATE_MS = 5 * 60000;
-let roomEdit = '';
+let roomEdit = '', roomLocked = '';   // roomLocked: '객실키 발급됨' 안내를 펼친 접수
 const roomDraft = {}, roomErr = {};
 function parseRooms(txt) {
   const parts = String(txt || '').split(/[\s,，./·]+/).map(v => v.replace(/호$/, '').trim()).filter(Boolean);
@@ -2323,6 +2323,8 @@ function roomSyncMsg(x) {
   if (Date.now() - ms(x.roomsAt) > ROOM_LATE_MS) return '<p class="rmsg bad">시트 반영이 5분 넘게 늦어지고 있어요. 시트 X열을 직접 확인하고 점장에게 알려 주세요.</p>';
   return '<p class="rmsg">시트에 반영하는 중이에요(보통 1분 안에 끝나요).</p>';
 }
+/* 객실키가 발급된 접수는 규칙(roomsOk)이 객실 변경을 거부한다(키와 기록이 어긋나지 않게). 누르기 전에 이유와 순서를 알려 준다(2027-01-02). */
+const roomKeyMsg = x => `${keyRoomLabel(keyRoomsOf(x))} 객실키가 발급되어 있어 객실을 바꿀 수 없어요. ${keyCanUndo(x) ? '건넨 키를 돌려받고 아래 "객실키 발급 완료"를 눌러 발급을 취소한 뒤' : `건넨 키를 돌려받고 발급한 직원(${x.keyIssuedByName || '알 수 없음'})이나 점장에게 발급 취소를 요청한 뒤`} 객실을 바꾸고, 새 객실키를 다시 체크해 주세요.`;
 function roomBlock(x) {
   const rooms = x.rooms || [], editing = roomEdit === x.id, busy = state.busy.has('r:' + x.id), id = esc(x.id);
   const clash = roomClashes(x, rooms);
@@ -2334,15 +2336,15 @@ function roomBlock(x) {
     const v = roomDraft[x.id] ?? rooms.join(', ');
     return `<div class="groom" data-stop="1"><div class="rrow"><label class="rlab" for="groom-${id}">객실</label>
       <input class="field groom-in" id="groom-${id}" data-rin="${id}" value="${esc(v)}" inputmode="numeric" autocomplete="off" placeholder="예: 1306 또는 1701, 1927" aria-describedby="groom-h-${id}">
-      <button class="mini-btn${busy ? ' busy' : ''}" data-rsave="${id}">저장</button><button class="mini-btn" data-rcancel="${id}">취소</button></div>
-      <p class="rmsg${roomErr[x.id] ? ' bad' : ''}" id="groom-h-${id}" role="status">${esc(roomErr[x.id] || '여러 객실은 쉼표나 띄어쓰기로 구분해요. 전부 지우고 저장하면 객실이 비워져요.')}</p>${twice}${clashMsg}</div>`;
+      <button class="mini-btn${busy ? ' busy' : ''}" data-rsave="${id}"${x.keyIssued ? ' aria-disabled="true"' : ''}>저장</button><button class="mini-btn" data-rcancel="${id}">취소</button></div>
+      <p class="rmsg${x.keyIssued || roomErr[x.id] ? ' bad' : ''}" id="groom-h-${id}" role="status">${esc(x.keyIssued ? roomKeyMsg(x) : roomErr[x.id] || '여러 객실은 쉼표나 띄어쓰기로 구분해요. 전부 지우고 저장하면 객실이 비워져요.')}</p>${twice}${clashMsg}</div>`;
   }
   return `<div class="groom"><div class="rrow"><span class="rlab">객실</span>${rooms.length ? rooms.map(r => `<span class="rno">${esc(r)}</span>`).join('') : '<span class="rnone">아직 입력 전</span>'}
-      <button class="mini-btn" data-redit="${id}">${rooms.length ? '수정' : '객실 입력'}</button>${rooms.length && x.roomsByName ? `<span class="rmsg">${esc(x.roomsByName)} · ${fmtT(ms(x.roomsAt))}</span>` : ''}</div>
-    ${twice}${clashMsg}${roomSyncMsg(x)}${hist}</div>`;
+      <button class="mini-btn" data-redit="${id}"${x.keyIssued ? ' aria-disabled="true"' : ''}>${rooms.length ? '수정' : '객실 입력'}</button>${rooms.length && x.roomsByName ? `<span class="rmsg">${esc(x.roomsByName)} · ${fmtT(ms(x.roomsAt))}</span>` : ''}</div>
+    ${x.keyIssued && roomLocked === x.id ? `<p class="rmsg bad" role="status">${esc(roomKeyMsg(x))}</p>` : ''}${twice}${clashMsg}${roomSyncMsg(x)}${hist}</div>`;
 }
 function bindRooms(p) {
-  p.querySelectorAll('[data-redit]').forEach(b => { b.onclick = () => { roomEdit = b.dataset.redit; delete roomDraft[roomEdit]; delete roomErr[roomEdit]; renderGuest(); const i = document.getElementById('groom-' + roomEdit); if (i) { i.focus(); i.select(); } }; });
+  p.querySelectorAll('[data-redit]').forEach(b => { b.onclick = () => { const g = guestById(b.dataset.redit); if (g?.keyIssued) { roomLocked = g.id; return renderGuest(); } roomEdit = b.dataset.redit; delete roomDraft[roomEdit]; delete roomErr[roomEdit]; renderGuest(); const i = document.getElementById('groom-' + roomEdit); if (i) { i.focus(); i.select(); } }; });
   p.querySelectorAll('[data-rcancel]').forEach(b => { b.onclick = () => { const id = b.dataset.rcancel; delete roomDraft[id]; delete roomErr[id]; roomEdit = ''; renderGuest(); }; });
   p.querySelectorAll('[data-rsave]').forEach(b => { b.onclick = () => saveRooms(b.dataset.rsave); });
   p.querySelectorAll('[data-rin]').forEach(i => {
@@ -2359,6 +2361,7 @@ async function saveRooms(id) {
   const { rooms, bad } = parseRooms(txt);
   if (bad.length) { roomDraft[id] = txt; roomErr[id] = `${bad.join(', ')}: 우리 호텔 객실 번호가 아니에요. 번호를 다시 확인해 주세요.`; return renderGuest(); }
   if (rooms.length > ROOM_MAX) { roomDraft[id] = txt; roomErr[id] = `한 접수에는 객실을 ${ROOM_MAX}개까지 적을 수 있어요.`; return renderGuest(); }
+  if (x.keyIssued) { roomDraft[id] = txt; return renderGuest(); }   // 편집 중에 키가 발급된 경우: 이유는 roomBlock 이 보여 준다
   const prev = x.rooms || [];
   if (x.checked && !rooms.length && prev.length) { roomDraft[id] = txt; roomErr[id] = '확인 완료된 접수는 객실을 전부 비울 수 없어요. 바꿀 객실 번호를 적거나, 점장에게 확인 해제를 요청해 주세요.'; return renderGuest(); }
   if (sameRooms(prev, rooms)) { delete roomDraft[id]; delete roomErr[id]; roomEdit = ''; toast('바뀐 내용이 없어요.'); return renderGuest(); }
@@ -2375,7 +2378,7 @@ async function saveRooms(id) {
     toast(rooms.length ? `객실 ${rooms.join(', ')} 저장했어요. 시트에는 1분 안에 반영돼요.` : '객실을 비웠어요. 시트에는 1분 안에 반영돼요.');
   } catch (e) {
     console.error('[guestRooms]', e);
-    roomErr[id] = e.code === 'permission-denied' ? '저장하지 못했어요. 다른 직원이 방금 바꿨을 수 있어요. 취소를 누르고 다시 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없어요.' : '저장하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.';
+    roomErr[id] = e.code === 'permission-denied' ? '저장하지 못했어요. 객실키가 이미 발급됐거나 다른 직원이 방금 바꿨을 수 있어요. 새로고침한 뒤 객실키 발급 여부를 확인해 주세요.' : e.code === 'not-found' ? '이 접수 기록이 정리되어 없어요.' : '저장하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.';
   } finally {
     state.busy.delete(key);
     if (!roomEdit && document.activeElement?.classList.contains('groom-in')) document.activeElement.blur();   // 저장이 끝났으면 입력 칸을 닫는다
